@@ -6,12 +6,17 @@ import { swarmSmoother } from "../../engine/fastGateway/swarmConcurrencySmoother
 import { ChatCompletionRequest } from "../../engine/fastGateway/types.js";
 import { vectorMemory } from "../../memory/vectorMemory.js";
 import { embeddingsDispatcher } from "../../engine/fastGateway/embeddingsDispatcher.js";
+import {
+  resolveStrictTenantNamespace,
+  TenantIsolationError,
+} from "../../memory/tenantNamespace.js";
 
 const chatSchema = z.object({
   model: z.string().optional(),
   models: z.array(z.string()).optional(),
   namespace: z.string().optional(),
   tenantId: z.string().optional(),
+  mode: z.enum(["standard", "intake", "roleplay", "feedback_learn"]).optional(),
   messages: z.array(
     z.object({
       role: z.enum(["system", "user", "assistant"]),
@@ -25,7 +30,7 @@ const chatSchema = z.object({
 });
 
 export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<void> {
-  // POST /v1/chat/completions -> Direct ultra-fast inference
+  // POST /v1/chat/completions -> Direct ultra-fast inference with strict MADAR | ABOP tenant isolation
   fastify.post("/v1/chat/completions", async (request: FastifyRequest, reply: FastifyReply) => {
     const parse = chatSchema.safeParse(request.body);
     if (!parse.success) {
@@ -39,22 +44,49 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
     }
 
     const payload = parse.data as ChatCompletionRequest;
-    const targetNamespace = payload.namespace || payload.tenantId || (request.headers["x-tenant-id"] as string) || (request.headers["x-namespace"] as string);
+    let resolvedNs: ReturnType<typeof resolveStrictTenantNamespace> | null = null;
 
-    // Dynamic Coach Persona & Long-term Memory Injection
-    if (targetNamespace) {
+    if (
+      payload.tenantId ||
+      payload.namespace ||
+      request.headers["x-tenant-id"] ||
+      request.headers["x-namespace"]
+    ) {
+      try {
+        resolvedNs = resolveStrictTenantNamespace({
+          request,
+          bodyTenantId: payload.tenantId,
+          namespace: payload.namespace,
+          defaultSubNamespace: "business_knowledge",
+        });
+      } catch (err: any) {
+        if (err instanceof TenantIsolationError) {
+          return reply.status(err.statusCode).send({
+            error: {
+              message: err.message,
+              type: err.code,
+            },
+          });
+        }
+        throw err;
+      }
+    }
+
+    // Multi-Tenant MADAR | ABOP Business Memory & Sovereign Guardrail Injection
+    if (resolvedNs && (resolvedNs.isTenantScoped || resolvedNs.namespace !== "default")) {
       try {
         const lastUserMsg = [...payload.messages].reverse().find(m => m.role === "user")?.content || "";
         if (lastUserMsg) {
           const emb = await embeddingsDispatcher.getEmbeddings(lastUserMsg);
-          const memories = await vectorMemory.search(targetNamespace, emb.embeddings[0], 3);
+          const memories = await vectorMemory.search(resolvedNs.namespace, emb.embeddings[0], 4);
           const relevant = memories.filter(m => (m.score ?? 0) > 0.35);
 
           if (relevant.length > 0) {
             const memoryContext = relevant.map(m => `- ${m.content}`).join("\n");
+            const tenantLabel = resolvedNs.tenantId ? `Tenant(${resolvedNs.tenantId})` : resolvedNs.namespace;
             payload.messages.unshift({
               role: "system",
-              content: `[COACH PERSONA & REINFORCED MEMORY]\nThe following rules, preferences, and corrections were learned from this coach:\n${memoryContext}\nStrictly adhere to this coach's personal philosophy, tone, and past corrections.`
+              content: `[MADAR | ABOP MULTI-TENANT BUSINESS CONTEXT — ${tenantLabel}]\nVerified company facts, policies, and owner-approved behavioral rules for this tenant only:\n${memoryContext}\nStrictly obey these verified tenant rules, never hallucinate unverified prices or promises, and never cross-reference any external tenant.`
             });
           }
         }
@@ -155,7 +187,7 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         permission: [],
         root: "free/qwen-3.8-max",
         parent: null,
-        description: "Premier Arabic & Mathematics Titan: Flawless Arabic grammar, Deep Logic, Complex Workout Formulations",
+        description: "Premier Arabic & Mathematics Titan: Flawless Arabic grammar, Deep Logic, Complex Business & Financial Formulations",
         tier: "tier-1-heavy",
         context_window: 1048576,
       },
@@ -167,7 +199,7 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         permission: [],
         root: "free/deepseek-v4.1-flash",
         parent: null,
-        description: "Ultra-Fast Diagnostic Reasoning: Root-cause analysis, adherence drop detection, plateaus & injuries",
+        description: "Ultra-Fast Diagnostic Reasoning: Root-cause analysis, funnel drop detection, pricing & objection intelligence",
         tier: "tier-1-heavy",
         context_window: 1048576,
       },
@@ -179,7 +211,7 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         permission: [],
         root: "free/glm-5.3-flash",
         parent: null,
-        description: "Instant Conversational Speed: High-throughput client chat, WhatsApp/Messenger bots, sub-second Q&A",
+        description: "Instant Conversational Speed: High-throughput client chat, WhatsApp/Instagram bots, sub-second Q&A",
         tier: "tier-2-fast",
         context_window: 1048576,
       },
@@ -191,7 +223,7 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         permission: [],
         root: "free/kimi-k3",
         parent: null,
-        description: "Long-Horizon Memory & Multi-Step Instruction Follower: Personalized Coach Personas",
+        description: "Long-Horizon Memory & Multi-Step Instruction Follower: Multi-Tenant Business Copilots & Roleplay",
         tier: "tier-2-fast",
         context_window: 1048576,
       },
@@ -203,7 +235,7 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         permission: [],
         root: "llama-3.3-70b",
         parent: null,
-        description: "Groq Ultra-Fast LPU Hardware: Realtime Gym-Floor feedback (<400ms Sub-second Latency)",
+        description: "Groq Ultra-Fast LPU Hardware: Realtime Customer Chat & Operations (<400ms Sub-second Latency)",
         tier: "tier-2-fast",
         context_window: 131072,
       },

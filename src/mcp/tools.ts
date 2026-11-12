@@ -5,6 +5,10 @@ import { swarmSmoother } from "../engine/fastGateway/swarmConcurrencySmoother.js
 import { executionEngine } from "../engine/executionEngine.js";
 import { ensureDefaultTenant } from "../api/routes/tasks.js";
 import { MCP_MEMORY_TOOLS, executeMemoryMcpTool } from "./memoryTools.js";
+import { ABOP_DOMAIN_MCP_TOOLS, executeAbopDomainMcpTool } from "./abopDomainTools.js";
+import { MultimodalIntakeService } from "../copilot/multimodalIntakeService.js";
+import { RoleplayService } from "../copilot/roleplayService.js";
+import { multimodalInputTypes, roleplayChannels, customerPersonas } from "../domain/copilot/types.js";
 
 const BASE_MCP_TOOLS: McpToolDefinition[] = [
   {
@@ -41,15 +45,52 @@ const BASE_MCP_TOOLS: McpToolDefinition[] = [
       required: ["objective"],
     },
   },
+  {
+    name: "ai_multimodal_intake",
+    description: "Extract verifiable business facts and structured ABOP tool calls from text, CSV, Excel, PDF, links, images, or transcripts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tenantId: { type: "string" },
+        inputType: { type: "string", enum: [...multimodalInputTypes] },
+        content: { type: "string" },
+        sourceUrl: { type: "string" },
+      },
+      required: ["tenantId", "inputType"],
+    },
+  },
+  {
+    name: "ai_roleplay_turn",
+    description: "Simulate an employee reply grounded in tenant knowledge for MADAR | ABOP Customer Roleplay Sandbox.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tenantId: { type: "string" },
+        channel: { type: "string", enum: [...roleplayChannels] },
+        customerPersona: { type: "string", enum: [...customerPersonas] },
+        customerMessage: { type: "string" },
+      },
+      required: ["tenantId", "customerMessage"],
+    },
+  },
 ];
 
-export const MCP_TOOLS: McpToolDefinition[] = [...BASE_MCP_TOOLS, ...MCP_MEMORY_TOOLS];
+export const MCP_TOOLS: McpToolDefinition[] = [
+  ...BASE_MCP_TOOLS,
+  ...MCP_MEMORY_TOOLS,
+  ...ABOP_DOMAIN_MCP_TOOLS,
+];
 
 export async function executeMcpTool(name: string, args: Record<string, any> = {}): Promise<McpToolCallResult> {
   try {
     const memoryResult = await executeMemoryMcpTool(name, args);
     if (memoryResult) {
       return memoryResult;
+    }
+
+    const domainResult = await executeAbopDomainMcpTool(name, args);
+    if (domainResult) {
+      return domainResult;
     }
 
     switch (name) {
@@ -152,6 +193,26 @@ export async function executeMcpTool(name: string, args: Record<string, any> = {
             },
           ],
         };
+      }
+
+      case "ai_multimodal_intake": {
+        const result = await MultimodalIntakeService.process({
+          tenantId: String(args.tenantId || ""),
+          inputType: (args.inputType as any) || "text",
+          content: args.content ? String(args.content) : undefined,
+          sourceUrl: args.sourceUrl ? String(args.sourceUrl) : undefined,
+        });
+        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+      }
+
+      case "ai_roleplay_turn": {
+        const result = await RoleplayService.simulateTurn({
+          tenantId: String(args.tenantId || ""),
+          channel: (args.channel as any) || "whatsapp",
+          customerPersona: (args.customerPersona as any) || "price_hesitant",
+          customerMessage: String(args.customerMessage || ""),
+        });
+        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
       }
 
       default:

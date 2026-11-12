@@ -1,3 +1,5 @@
+import { StructuredToolCall } from "../../domain/copilot/types.js";
+
 export type Role = "system" | "user" | "assistant";
 
 export interface ChatMessage {
@@ -9,11 +11,14 @@ export interface ResponseFormat {
   type: "text" | "json_object";
 }
 
+export type ChatCopilotMode = "standard" | "intake" | "roleplay" | "feedback_learn";
+
 export interface ChatCompletionRequest {
   model?: string;
   models?: string[];
   namespace?: string;
   tenantId?: string;
+  mode?: ChatCopilotMode;
   messages: ChatMessage[];
   stream?: boolean;
   temperature?: number;
@@ -25,6 +30,16 @@ export interface ChatCompletionChoice {
   index: number;
   message: ChatMessage;
   finish_reason: "stop" | "length" | "tool_calls" | null;
+  tool_calls?: StructuredToolCall[];
+}
+
+export interface BillingUsage {
+  provider: string;
+  model_used: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  actual_cost_usd: number;
 }
 
 export interface ChatCompletionResponse {
@@ -38,6 +53,7 @@ export interface ChatCompletionResponse {
     completion_tokens: number;
     total_tokens: number;
   };
+  billing?: BillingUsage;
 }
 
 export interface ProviderCandidate {

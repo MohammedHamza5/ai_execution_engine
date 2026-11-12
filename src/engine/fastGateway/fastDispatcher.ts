@@ -62,6 +62,13 @@ export class FastInferenceDispatcher {
           }
         }
 
+        const actualCostUsd = this.estimateCostUsd(
+          candidate.provider,
+          candidate.model,
+          result.usage.inputTokens,
+          result.usage.outputTokens
+        );
+
         return {
           id: `chatcmpl-${generateUUIDv7()}`,
           object: "chat.completion",
@@ -79,6 +86,14 @@ export class FastInferenceDispatcher {
             completion_tokens: result.usage.outputTokens,
             total_tokens: result.usage.totalTokens,
           },
+          billing: {
+            provider: candidate.provider,
+            model_used: candidate.model,
+            prompt_tokens: result.usage.inputTokens,
+            completion_tokens: result.usage.outputTokens,
+            total_tokens: result.usage.totalTokens,
+            actual_cost_usd: actualCostUsd,
+          },
         };
       } catch (err: any) {
         lastError = err;
@@ -86,6 +101,35 @@ export class FastInferenceDispatcher {
     }
 
     throw new Error(`All provider tiers failed in FastInferenceDispatcher. Last error: ${lastError?.message || "No keys available"}`);
+  }
+
+  public static estimateCostUsd(provider: string, model: string, inTokens: number, outTokens: number): number {
+    const prov = provider.toLowerCase();
+    const mdl = model.toLowerCase();
+
+    // Groq rates (approx $0.05/1M in, $0.08/1M out for 8b; $0.59/1M for 70b)
+    if (prov === "groq") {
+      if (mdl.includes("70b") || mdl.includes("llama-3.3-70b")) {
+        return (inTokens * 0.59 + outTokens * 0.79) / 1_000_000;
+      }
+      return (inTokens * 0.05 + outTokens * 0.08) / 1_000_000;
+    }
+
+    // Google Gemini Flash rates ($0.075/1M in, $0.30/1M out; Pro: $1.25/1M in, $5.00/1M out)
+    if (prov === "gemini") {
+      if (mdl.includes("pro")) {
+        return (inTokens * 1.25 + outTokens * 5.00) / 1_000_000;
+      }
+      return (inTokens * 0.075 + outTokens * 0.30) / 1_000_000;
+    }
+
+    // Cloudflare / APInex (free tiers or near-zero)
+    if (prov === "cloudflare" || prov === "apinex") {
+      return 0.0;
+    }
+
+    // Default fallback rate ($0.15/1M in, $0.60/1M out)
+    return (inTokens * 0.15 + outTokens * 0.60) / 1_000_000;
   }
 
   private static formatPrompt(req: ChatCompletionRequest): string {
@@ -127,7 +171,7 @@ export class FastInferenceDispatcher {
       ];
     }
 
-    // 3. Massive Context, Season Wrapped Narratives & Large Document Synthesis
+    // 3. Massive Context, Executive Reports & Large Document Synthesis
     if (hint.includes("gemini") || hint === "free/gemini-3.8-flash" || hint.includes("wrapped") || hint.includes("context") || hint.includes("massive")) {
       return [
         { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
@@ -137,7 +181,7 @@ export class FastInferenceDispatcher {
       ];
     }
 
-    // 4. Instant Gym-Floor Swaps & Review Feedback Drafts
+    // 4. Instant Operations Swaps, Roleplay & Review Feedback Drafts
     if (hint.includes("llama-3.3") || hint.includes("swap") || hint.includes("draft") || hint.includes("70b")) {
       return [
         { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },

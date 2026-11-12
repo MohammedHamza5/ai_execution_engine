@@ -114,6 +114,43 @@ export class VectorMemoryStore {
   public clearNamespace(namespace: string): void {
     this.localStore.delete(namespace.toLowerCase());
   }
+
+  public listNamespace(namespace: string): MemoryRecord[] {
+    return [...(this.localStore.get(namespace.toLowerCase()) || [])];
+  }
+
+  public async deleteRecord(namespace: string, recordId: string): Promise<boolean> {
+    const ns = namespace.toLowerCase();
+    const existing = this.localStore.get(ns) || [];
+    const next = existing.filter((r) => r.id !== recordId);
+    const removed = next.length !== existing.length;
+    if (removed) {
+      this.localStore.set(ns, next);
+    }
+
+    try {
+      await this.initDb();
+      if (this.dbInitialized) {
+        const res = await db.query(
+          `DELETE FROM system.agent_memories WHERE id = $1 AND namespace = $2`,
+          [recordId, ns]
+        );
+        return removed || (res.rowCount ?? 0) > 0;
+      }
+    } catch {
+      // Local store deletion already applied
+    }
+    return removed;
+  }
+
+  public clearTenant(tenantId: string): void {
+    const prefix = `tenant:${tenantId.toLowerCase()}:`;
+    for (const key of Array.from(this.localStore.keys())) {
+      if (key.startsWith(prefix)) {
+        this.localStore.delete(key);
+      }
+    }
+  }
 }
 
 export const vectorMemory = new VectorMemoryStore();

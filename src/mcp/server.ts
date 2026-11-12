@@ -85,8 +85,13 @@ export class McpStdioServer {
         };
 
       case "tools/call": {
-        const toolName = req.params?.name;
-        const toolArgs = req.params?.arguments || {};
+        const rawToolName = req.params?.name;
+        const toolName = typeof rawToolName === "string" ? rawToolName.trim() : "";
+        const rawArgs = req.params?.arguments;
+        const toolArgs: Record<string, unknown> =
+          rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+            ? (rawArgs as Record<string, unknown>)
+            : {};
         if (!toolName) {
           return {
             jsonrpc: "2.0",

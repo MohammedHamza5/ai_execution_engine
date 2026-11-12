@@ -8,6 +8,8 @@ import { streamRoutes } from "./routes/stream.js";
 import { chatCompletionsRoutes } from "./routes/chatCompletions.js";
 import { embeddingsRoutes } from "./routes/embeddings.js";
 import { memoryRoutes } from "./routes/memory.js";
+import { multimodalIntakeRoutes } from "./routes/multimodalIntake.js";
+import { roleplayRoutes } from "./routes/roleplay.js";
 import { authPreHandler } from "./auth/authHook.js";
 
 export function buildServer(): FastifyInstance {
@@ -56,6 +58,8 @@ export function buildServer(): FastifyInstance {
   app.register(chatCompletionsRoutes);
   app.register(embeddingsRoutes);
   app.register(memoryRoutes);
+  app.register(multimodalIntakeRoutes);
+  app.register(roleplayRoutes);
 
   return app;
 }
