@@ -151,13 +151,13 @@ describe("McpExternalBridge & SSRF Protection (C-15D)", () => {
       category: "erp",
       endpointUrl: "https://erp.example.com/mcp",
       timeoutMs: 500, // min clamped 500ms
-      readOnlyTools: ["catalog_search_units"],
+      readOnlyTools: ["catalog_search_items"],
     });
     await expect(
       slowBridge.invokeTool({
         tenantId: TENANT_A,
         serverId: "slow-erp",
-        toolName: "catalog_search_units",
+        toolName: "catalog_search_items",
       })
     ).rejects.toMatchObject({ code: "EXTERNAL_MCP_TIMEOUT" });
   });
@@ -169,7 +169,7 @@ describe("ABOP Standard Domain MCP Tools", () => {
     vectorMemory.clearTenant(TENANT_B);
   });
 
-  it("exposes all 4 ABOP domain tools in McpStdioServer tools/list", async () => {
+  it("exposes all 4 universal ABOP domain tools in McpStdioServer tools/list", async () => {
     const server = new McpStdioServer();
     const res = await server.handleMessage({
       jsonrpc: "2.0",
@@ -178,43 +178,54 @@ describe("ABOP Standard Domain MCP Tools", () => {
     });
     const names = (res?.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
     expect(res?.result && names.length).toBe(MCP_TOOLS.length);
-    expect(names).toContain("catalog_search_units");
+    expect(names).toContain("catalog_search_items");
     expect(names).toContain("calendar_check_slots");
-    expect(names).toContain("calendar_book_viewing");
+    expect(names).toContain("calendar_book_appointment");
     expect(names).toContain("crm_transition_stage");
   });
 
-  it("executes catalog_search_units isolated per tenant & honors maxPrice/district", async () => {
+  it("executes catalog_search_items (and legacy alias) isolated per tenant & honors maxPrice/segmentOrLocation", async () => {
     await vectorMemory.store(
       `tenant:${TENANT_A}:business_knowledge`,
-      "VILLA-A102 فيلا النرجس بسعر 2450000 ريال",
+      "PLAN-ENT باقة المؤسسات السنوية بسعر 24000 ريال سعودي",
       [1, 0, 0],
-      { sku: "VILLA-A102", price: 2450000, district: "النرجس" }
+      { sku: "PLAN-ENT", price: 24000, segmentOrLocation: "Enterprise" }
     );
     await vectorMemory.store(
       `tenant:${TENANT_A}:business_knowledge`,
-      "APT-B205 شقة الملقا بسعر 950000 ريال",
+      "PLAN-PRO باقة النمو للشركات في الرياض بسعر 4900 ريال",
       [0.9, 0.1, 0],
-      { sku: "APT-B205", price: 950000, district: "الملقا" }
+      { sku: "PLAN-PRO", price: 4900, segmentOrLocation: "الرياض" }
     );
     await vectorMemory.store(
       `tenant:${TENANT_B}:business_knowledge`,
-      "SECRET-UNIT-B عقار شركة أخرى النرجس",
+      "SECRET-SKU-B باقة منافسة في الرياض",
       [1, 0, 0],
-      { price: 500000, district: "النرجس" }
+      { price: 500, segmentOrLocation: "الرياض" }
     );
 
-    const res = await executeMcpTool("catalog_search_units", {
+    const res = await executeMcpTool("catalog_search_items", {
       tenantId: TENANT_A,
-      query: "عقار",
-      maxPrice: 1200000,
+      query: "باقة",
+      segmentOrLocation: "الرياض",
+      maxPrice: 6000,
     });
     expect(res.isError).toBeFalsy();
     const body = JSON.parse(res.content[0].text);
     expect(body.tenantId).toBe(TENANT_A);
-    expect(body.units).toHaveLength(1);
-    expect(body.units[0].content).toContain("APT-B205");
-    expect(JSON.stringify(body)).not.toContain("SECRET-UNIT-B");
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].content).toContain("PLAN-PRO");
+    expect(JSON.stringify(body)).not.toContain("SECRET-SKU-B");
+
+    // Legacy alias compatibility remains supported
+    const legacyRes = await executeMcpTool("catalog_search_units", {
+      tenantId: TENANT_A,
+      query: "باقة",
+      maxPrice: 6000,
+    });
+    expect(legacyRes.isError).toBeFalsy();
+    const legacyBody = JSON.parse(legacyRes.content[0].text);
+    expect(legacyBody.items).toHaveLength(1);
   });
 
   it("handles calendar_check_slots via external bridge and generates AiToolCallProposal for bookings & CRM transitions", async () => {
@@ -238,7 +249,7 @@ describe("ABOP Standard Domain MCP Tools", () => {
       category: "calendar",
       endpointUrl: "https://calendar-mcp.example.com/rpc",
       readOnlyTools: ["calendar_check_slots"],
-      mutatingTools: ["calendar_book_viewing"],
+      mutatingTools: ["calendar_book_appointment"],
     });
 
     const slotsRes = await executeAbopDomainMcpTool(
@@ -252,7 +263,7 @@ describe("ABOP Standard Domain MCP Tools", () => {
 
     // Mutating booking proposal (never executes blindly; rejects whatsapp_owner)
     const rejectedOwner = await executeAbopDomainMcpTool(
-      "calendar_book_viewing",
+      "calendar_book_appointment",
       {
         tenantId: TENANT_A,
         customerName: "أحمد",
@@ -264,11 +275,11 @@ describe("ABOP Standard Domain MCP Tools", () => {
     expect(rejectedOwner?.isError).toBe(true);
 
     const bookRes = await executeAbopDomainMcpTool(
-      "calendar_book_viewing",
+      "calendar_book_appointment",
       {
         tenantId: TENANT_A,
         customerName: "خالد العتيبي",
-        unitSku: "VILLA-A102",
+        itemSku: "PLAN-PRO",
         slotStartIso: "2026-11-18T16:00:00+03:00",
         channel: "whatsapp_business",
       },
@@ -277,6 +288,7 @@ describe("ABOP Standard Domain MCP Tools", () => {
     const bookBody = JSON.parse(bookRes!.content[0].text);
     expect(bookBody.executed).toBe(false);
     expect(bookBody.classification).toBe("mutating");
+    expect(bookBody.proposal.name).toBe("calendar_book_appointment");
     expect(bookBody.proposal.requiresApproval).toBe(true);
     expect(bookBody.proposal.externalServerId).toBe("google-cal");
 
@@ -293,7 +305,7 @@ describe("ABOP Standard Domain MCP Tools", () => {
       tenantId: TENANT_A,
       accountId: "acc-1",
       targetStage: "viewing_or_proposal",
-      evidenceSnippet: "أرغب في زيارة الفيلا يوم الأربعاء الساعة 4 عصراً",
+      evidenceSnippet: "أرغب في حجز عرض توضيحي يوم الأربعاء الساعة 4 عصراً",
     });
     expect(crmRes.isError).toBeFalsy();
     const crmBody = JSON.parse(crmRes.content[0].text);

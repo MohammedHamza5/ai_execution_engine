@@ -18,20 +18,23 @@ const VALID_CRM_PIPELINE_STAGES = [
 
 export const ABOP_DOMAIN_MCP_TOOLS: McpToolDefinition[] = [
   {
-    name: "catalog_search_units",
+    name: "catalog_search_items",
     description:
-      "Search available real-estate units or products and prices strictly isolated by tenantId (routes to registered catalog/ERP MCP server or tenant knowledge memory).",
+      "Search available catalog items (products, services, plans, or units) and prices strictly isolated by tenantId (routes to registered catalog/ERP MCP server or tenant knowledge memory).",
     mutability: "read_only",
     inputSchema: {
       type: "object",
       properties: {
         tenantId: { type: "string", description: "Strict tenant UUID isolating catalog inventory." },
-        query: { type: "string", description: "Search keywords (e.g. villa, district, bedrooms)." },
-        category: { type: "string", description: "Optional unit/product category filter." },
-        district: { type: "string", description: "Optional city/district filter." },
+        query: { type: "string", description: "Search keywords (e.g. plan tier, product specs, SKU, location)." },
+        category: { type: "string", description: "Optional catalog item category filter (e.g. general, saas_plan, ecommerce_product)." },
+        segmentOrLocation: {
+          type: "string",
+          description: "Optional market segment, branch, or geographic region filter.",
+        },
         maxPrice: { type: "number", description: "Optional maximum budget filter in major currency units." },
-        currency: { type: "string", description: "Optional currency code (e.g. SAR, EGP, AED)." },
-        limit: { type: "number", description: "Max units to return (default 5)." },
+        currency: { type: "string", description: "Optional currency code (e.g. SAR, EGP, AED, USD)." },
+        limit: { type: "number", description: "Max items to return (default 5)." },
       },
       required: ["tenantId"],
     },
@@ -39,7 +42,7 @@ export const ABOP_DOMAIN_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: "calendar_check_slots",
     description:
-      "Check available viewing or meeting time slots for a tenant via their isolated calendar MCP bridge (Google Calendar / Cal.com).",
+      "Check available appointment, demo, consultation, or site-visit time slots for a tenant via their isolated calendar MCP bridge (Google Calendar / Cal.com).",
     mutability: "read_only",
     inputSchema: {
       type: "object",
@@ -48,15 +51,15 @@ export const ABOP_DOMAIN_MCP_TOOLS: McpToolDefinition[] = [
         dateFrom: { type: "string", description: "ISO 8601 start date/time window." },
         dateTo: { type: "string", description: "Optional ISO 8601 end date/time window." },
         timezone: { type: "string", description: "IANA timezone (default Asia/Riyadh)." },
-        unitSku: { type: "string", description: "Optional property SKU / viewing resource code." },
+        itemSku: { type: "string", description: "Optional catalog item SKU / booking resource code." },
       },
       required: ["tenantId", "dateFrom"],
     },
   },
   {
-    name: "calendar_book_viewing",
+    name: "calendar_book_appointment",
     description:
-      "Mutating proposal tool requesting a customer viewing or meeting booking. Always produces a governed AiToolCallProposal requiring ABOP approval.",
+      "Mutating proposal tool requesting a customer appointment, product demo, consultation, or site viewing booking. Always produces a governed AiToolCallProposal requiring ABOP approval.",
     mutability: "mutating",
     inputSchema: {
       type: "object",
@@ -65,10 +68,10 @@ export const ABOP_DOMAIN_MCP_TOOLS: McpToolDefinition[] = [
         customerName: { type: "string", description: "Customer full name." },
         customerPhone: { type: "string", description: "E.164 phone number if available." },
         contactId: { type: "string", description: "Optional ABOP contact UUID." },
-        unitSku: { type: "string", description: "Optional property/unit SKU code." },
+        itemSku: { type: "string", description: "Optional catalog item SKU code." },
         slotStartIso: { type: "string", description: "Requested ISO 8601 appointment timestamp." },
         channel: { type: "string", description: "Originating customer channel (never whatsapp_owner)." },
-        notes: { type: "string", description: "Viewing context or requirements." },
+        notes: { type: "string", description: "Appointment context or customer requirements." },
         channelPolicyMode: {
           type: "string",
           enum: ["require_approval", "observe_draft_only"],
@@ -128,12 +131,14 @@ export async function executeAbopDomainMcpTool(
   bridge: McpExternalBridge = mcpExternalBridge
 ): Promise<McpToolCallResult | null> {
   switch (name) {
+    case "catalog_search_items":
     case "catalog_search_units":
-      return handleCatalogSearch(args, bridge);
+      return handleCatalogSearch(name, args, bridge);
     case "calendar_check_slots":
       return handleCalendarCheckSlots(args, bridge);
+    case "calendar_book_appointment":
     case "calendar_book_viewing":
-      return handleCalendarBookViewing(args, bridge);
+      return handleCalendarBookAppointment(name, args, bridge);
     case "crm_transition_stage":
       return handleCrmTransitionStage(args);
     default:
@@ -142,31 +147,44 @@ export async function executeAbopDomainMcpTool(
 }
 
 async function handleCatalogSearch(
+  invokedName: string,
   args: Record<string, unknown>,
   bridge: McpExternalBridge
 ): Promise<McpToolCallResult> {
   const tenantId = String(args.tenantId ?? "").trim();
   if (!tenantId) {
-    return errorResult("catalog_search_units requires a valid tenantId.");
+    return errorResult(`${invokedName} requires a valid tenantId.`);
   }
 
   const query = String(args.query ?? "").trim();
   const category = args.category ? String(args.category).trim() : undefined;
-  const district = args.district ? String(args.district).trim() : undefined;
+  const rawSegment = args.segmentOrLocation ?? args.district;
+  const segmentOrLocation = rawSegment ? String(rawSegment).trim() : undefined;
   const maxPrice = typeof args.maxPrice === "number" && Number.isFinite(args.maxPrice) ? args.maxPrice : undefined;
   const currency = args.currency ? String(args.currency).trim().toUpperCase() : "SAR";
   const limit = typeof args.limit === "number" && Number.isFinite(args.limit) ? Math.max(1, Math.min(20, args.limit)) : 5;
 
   const catalogServer = bridge.findFirstEnabledByCategory(tenantId, ["catalog", "erp", "sheets"]);
-  if (
-    catalogServer &&
-    bridge.classifyTool(tenantId, catalogServer.serverId, "catalog_search_units") === "read_only"
-  ) {
+  const externalToolName =
+    catalogServer && bridge.classifyTool(tenantId, catalogServer.serverId, "catalog_search_items") === "read_only"
+      ? "catalog_search_items"
+      : catalogServer && bridge.classifyTool(tenantId, catalogServer.serverId, "catalog_search_units") === "read_only"
+        ? "catalog_search_units"
+        : null;
+
+  if (catalogServer && externalToolName) {
     const externalOutcome = await bridge.invokeTool({
       tenantId,
       serverId: catalogServer.serverId,
-      toolName: "catalog_search_units",
-      arguments: { query, category, district, maxPrice, currency, limit },
+      toolName: externalToolName,
+      arguments: {
+        query,
+        category,
+        segmentOrLocation,
+        maxPrice,
+        currency,
+        limit,
+      },
     });
     return okJson({
       tenantId,
@@ -182,7 +200,7 @@ async function handleCatalogSearch(
     bodyTenantId: tenantId,
     defaultSubNamespace: "business_knowledge",
   });
-  const effectiveQuery = [query, category, district].filter(Boolean).join(" ").trim() || "unit";
+  const effectiveQuery = [query, category, segmentOrLocation].filter(Boolean).join(" ").trim() || "catalog";
   const emb = await embeddingsDispatcher.getEmbeddings(effectiveQuery);
   const rawMatches = await vectorMemory.search(resolved.namespace, emb.embeddings[0], limit * 2, -1.0);
 
@@ -191,25 +209,28 @@ async function handleCatalogSearch(
       if (maxPrice !== undefined && typeof m.metadata?.price === "number" && m.metadata.price > maxPrice) {
         return false;
       }
-      if (district && !m.content.toLowerCase().includes(district.toLowerCase())) {
+      if (segmentOrLocation && !m.content.toLowerCase().includes(segmentOrLocation.toLowerCase())) {
         return false;
       }
       return true;
     })
     .slice(0, limit);
 
+  const mappedItems = filtered.map((m) => ({
+    id: m.id,
+    content: m.content,
+    metadata: m.metadata,
+    score: m.score,
+  }));
+
   return okJson({
     tenantId: resolved.tenantId,
     classification: "read_only",
     source: "tenant_knowledge_memory",
-    filters: { query, category, district, maxPrice, currency },
+    filters: { query, category, segmentOrLocation, maxPrice, currency },
     totalMatches: filtered.length,
-    units: filtered.map((m) => ({
-      id: m.id,
-      content: m.content,
-      metadata: m.metadata,
-      score: m.score,
-    })),
+    items: mappedItems,
+    units: mappedItems,
   });
 }
 
@@ -222,6 +243,9 @@ async function handleCalendarCheckSlots(
   if (!tenantId || !dateFrom) {
     return errorResult("calendar_check_slots requires tenantId and dateFrom.");
   }
+
+  const rawSku = args.itemSku ?? args.unitSku;
+  const itemSku = rawSku ? String(rawSku).trim() : undefined;
 
   const calendarServer = bridge.findFirstEnabledByCategory(tenantId, ["calendar"]);
   if (
@@ -236,7 +260,7 @@ async function handleCalendarCheckSlots(
         dateFrom,
         dateTo: args.dateTo ? String(args.dateTo) : undefined,
         timezone: args.timezone ? String(args.timezone) : "Asia/Riyadh",
-        unitSku: args.unitSku ? String(args.unitSku) : undefined,
+        itemSku,
       },
     });
     return okJson({
@@ -258,7 +282,8 @@ async function handleCalendarCheckSlots(
   });
 }
 
-function handleCalendarBookViewing(
+function handleCalendarBookAppointment(
+  invokedName: string,
   args: Record<string, unknown>,
   bridge: McpExternalBridge
 ): McpToolCallResult {
@@ -266,23 +291,24 @@ function handleCalendarBookViewing(
   const customerName = String(args.customerName ?? "").trim();
   const slotStartIso = String(args.slotStartIso ?? "").trim();
   if (!tenantId || !customerName || !slotStartIso) {
-    return errorResult("calendar_book_viewing requires tenantId, customerName, and slotStartIso.");
+    return errorResult(`${invokedName} requires tenantId, customerName, and slotStartIso.`);
   }
 
   const channel = args.channel ? String(args.channel).trim().toLowerCase() : "whatsapp_business";
   if (channel === "whatsapp_owner") {
-    return errorResult("calendar_book_viewing must never target whatsapp_owner.");
+    return errorResult(`${invokedName} must never target whatsapp_owner.`);
   }
 
   const calendarServer = bridge.findFirstEnabledByCategory(tenantId, ["calendar"]);
   const policyMode =
     args.channelPolicyMode === "observe_draft_only" ? "observe_draft_only" : "require_approval";
-  const unitSku = args.unitSku ? String(args.unitSku).trim() : undefined;
+  const rawSku = args.itemSku ?? args.unitSku;
+  const itemSku = rawSku ? String(rawSku).trim() : undefined;
 
   const proposal: AiToolCallProposal = {
     proposalId: `prop-${randomUUID()}`,
     tenantId: tenantId.toLowerCase(),
-    name: "calendar_book_viewing",
+    name: "calendar_book_appointment",
     classification: "mutating",
     source: calendarServer ? "external_mcp" : "abop_mcp_domain",
     externalServerId: calendarServer?.serverId,
@@ -291,7 +317,7 @@ function handleCalendarBookViewing(
       customerName,
       customerPhone: args.customerPhone ? String(args.customerPhone).trim() : undefined,
       contactId: args.contactId ? String(args.contactId).trim() : undefined,
-      unitSku,
+      itemSku,
       slotStartIso,
       channel,
       notes: args.notes ? String(args.notes).trim() : undefined,
@@ -299,9 +325,9 @@ function handleCalendarBookViewing(
     requiresApproval: true,
     channelPolicyMode: policyMode,
     status: "pending_abop_approval",
-    summaryAr: unitSku
-      ? `اقتراح حجز معاينة للعميل (${customerName}) على الوحدة (${unitSku}) بتاريخ ${slotStartIso}.`
-      : `اقتراح حجز موعد معاينة/اجتماع للعميل (${customerName}) بتاريخ ${slotStartIso}.`,
+    summaryAr: itemSku
+      ? `اقتراح حجز موعد للعميل (${customerName}) بخصوص (${itemSku}) بتاريخ ${slotStartIso}.`
+      : `اقتراح حجز موعد/اجتماع للعميل (${customerName}) بتاريخ ${slotStartIso}.`,
     createdAt: new Date().toISOString(),
   };
 
