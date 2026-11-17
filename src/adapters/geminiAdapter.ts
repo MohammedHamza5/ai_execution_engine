@@ -71,9 +71,13 @@ export class GeminiProviderAdapter implements ProviderAdapter {
       };
     }
 
-    const model = request.modelId.includes("/")
+    let model = request.modelId.includes("/")
       ? request.modelId.split("/")[1]
-      : request.modelId || "gemini-3.8-flash";
+      : (request.modelId || "gemini-flash-latest");
+
+    if (model === "gemini-2.0-flash" || model === "gemini-1.5-flash" || model.includes("2.0") || model.includes("2.5")) {
+      model = "gemini-flash-latest";
+    }
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(secretApiKey)}`;
     const controller = new AbortController();

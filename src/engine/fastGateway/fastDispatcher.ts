@@ -51,7 +51,9 @@ export class FastInferenceDispatcher {
           }
         });
 
-        let cleanText = result.outputText;
+        let cleanText = typeof result.outputText === "string" 
+          ? result.outputText 
+          : JSON.stringify(result.outputText ?? "");
         if (isJson || /<think>[\s\S]*?<\/think>/.test(cleanText)) {
           cleanText = cleanText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
         }
@@ -96,6 +98,7 @@ export class FastInferenceDispatcher {
           },
         };
       } catch (err: any) {
+        console.warn(`[FastDispatcher] Candidate ${candidate.provider}/${candidate.model} failed:`, err?.message || err);
         lastError = err;
       }
     }
@@ -149,64 +152,59 @@ export class FastInferenceDispatcher {
   public static buildCandidateChain(modelHint?: string, req?: ChatCompletionRequest): ProviderCandidate[] {
     const hint = (modelHint || "auto").toLowerCase();
 
-    // 1. Arabic Specialist, Qwen Persona Simulation, & Plan Synthesis
-    if (hint.includes("qwen") || hint === "free/qwen-3.8-max" || hint.includes("arabic")) {
+    // 1. Arabic Specialist & Roleplay Sales Synthesis (Customer & User Direct Interaction: Top Tier Models)
+    if (hint.includes("qwen") || hint.includes("arabic") || hint.includes("roleplay") || hint.includes("chat") || hint.includes("customer")) {
       return [
+        { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
+        { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
         { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-        { provider: "groq", model: "allam-2-7b", apiKey: "" },
-        { provider: "openrouter", model: "qwen/qwen3.8-27b", apiKey: "" },
-        { provider: "cloudflare", model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", apiKey: "" },
-        { provider: "apinex", model: "free/qwen-3.8-max", apiKey: "" },
+        { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", apiKey: "" },
       ];
     }
 
     // 2. Ultra-Fast Diagnostic Reasoning, Plateau Analysis, & Churn Prevention
-    if (hint.includes("deepseek") || hint === "free/deepseek-v4.1-flash" || hint.includes("reasoning") || hint.includes("plateau")) {
+    if (hint.includes("deepseek") || hint.includes("reasoning") || hint.includes("plateau")) {
       return [
-        { provider: "cloudflare", model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", apiKey: "" },
-        { provider: "openrouter", model: "deepseek/deepseek-v4.1-flash", apiKey: "" },
-        { provider: "groq", model: "openai/gpt-oss-120b", apiKey: "" },
+        { provider: "openrouter", model: "deepseek/deepseek-r1:free", apiKey: "" },
+        { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
+        { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
         { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-        { provider: "apinex", model: "free/deepseek-v4.1-flash", apiKey: "" },
       ];
     }
 
     // 3. Massive Context, Executive Reports & Large Document Synthesis
-    if (hint.includes("gemini") || hint === "free/gemini-3.8-flash" || hint.includes("wrapped") || hint.includes("context") || hint.includes("massive")) {
+    if (hint.includes("gemini") || hint.includes("wrapped") || hint.includes("context") || hint.includes("massive") || hint.includes("intake")) {
       return [
+        { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
         { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
         { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-        { provider: "gemini", model: "gemini-3.8-flash", apiKey: "" },
-        { provider: "apinex", model: "free/gemini-3.8-flash", apiKey: "" },
       ];
     }
 
-    // 4. Instant Operations Swaps, Roleplay & Review Feedback Drafts
+    // 4. Instant Operations Swaps, Drafts & Chat
     if (hint.includes("llama-3.3") || hint.includes("swap") || hint.includes("draft") || hint.includes("70b")) {
       return [
-        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
         { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
-        { provider: "cloudflare", model: "@cf/meta/llama-3.1-8b-instruct", apiKey: "" },
+        { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
+        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
       ];
     }
 
     // 5. Instant Micro-Badges & Rapid Sentiment Classification
     if (hint.includes("llama-3.1") || hint.includes("8b") || hint.includes("badge") || hint.includes("sentiment")) {
       return [
+        { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
+        { provider: "groq", model: "llama-3.1-8b-instant", apiKey: "" },
         { provider: "cloudflare", model: "@cf/meta/llama-3.1-8b-instruct", apiKey: "" },
-        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-        { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
       ];
     }
 
     // 6. Generic or Free Prefix Fallbacks
     if (hint.startsWith("free/") || hint.includes("apinex")) {
-      const targetModel = hint.startsWith("free/") ? hint : `free/${hint.replace("apinex/", "")}`;
       return [
-        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-        { provider: "cloudflare", model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", apiKey: "" },
+        { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
         { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
-        { provider: "apinex", model: targetModel, apiKey: "" },
+        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
       ];
     }
 
@@ -216,48 +214,49 @@ export class FastInferenceDispatcher {
       switch (intent.domain) {
         case "MASSIVE_CONTEXT":
           return [
+            { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
             { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
-            { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-            { provider: "gemini", model: "gemini-3.8-flash", apiKey: "" },
+            { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
           ];
         case "VISUAL_CANVAS":
           return [
-            { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-            { provider: "gemini", model: "gemini-3.8-flash", apiKey: "" },
+            { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
             { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
           ];
         case "ARABIC_SPECIALIST":
           return [
-            { provider: "groq", model: "allam-2-7b", apiKey: "" },
-            { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-            { provider: "cloudflare", model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", apiKey: "" },
+            { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
+            { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
+            { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
           ];
         case "CODE_SYSTEMS":
           return [
-            { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-            { provider: "cloudflare", model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", apiKey: "" },
+            { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
+            { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
+            { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
           ];
         case "DEEP_REASONING":
           return [
             { provider: "openrouter", model: "deepseek/deepseek-r1:free", apiKey: "" },
-            { provider: "cloudflare", model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", apiKey: "" },
-            { provider: "groq", model: "openai/gpt-oss-120b", apiKey: "" },
+            { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
+            { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
+            { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
           ];
         case "FAST_CHAT":
         default:
           return [
-            { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-            { provider: "cloudflare", model: "@cf/meta/llama-3.1-8b-instruct", apiKey: "" },
+            { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
             { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
+            { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
           ];
       }
     }
 
     // Master Default Fallback Chain
     return [
-      { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
-      { provider: "cloudflare", model: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", apiKey: "" },
+      { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
       { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
+      { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
       { provider: "cloudflare", model: "@cf/meta/llama-3.1-8b-instruct", apiKey: "" },
     ];
   }

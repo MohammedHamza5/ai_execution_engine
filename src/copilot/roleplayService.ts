@@ -215,6 +215,16 @@ export class RoleplayService {
     return `قاعدة (${channel}): ${clean}`;
   }
 
+  private static cleanFactString(raw: string): string {
+    return raw
+      .replace(/\[\s*الباقة\s*\|[^\]]+\]/gi, "")
+      .replace(/\|\s*---+\s*\|/gi, "")
+      .replace(/\*{1,3}(?:الرد الاحترافي|طبيعة النشاط|المنتج الرئيسي|الرؤية والرسالة|المقر وسوق العمليات|الإصدار|الغرض)\*{1,3}:?\s*/gi, "")
+      .replace(/[*_#`[\]<>]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
   private static async tryLiveRoleplay(
     req: RoleplayTurnRequest,
     promptText: string
@@ -228,15 +238,20 @@ export class RoleplayService {
     billing: BillingUsage;
   } | null> {
     const systemInstruction = [
-      `You are the official customer-facing employee of tenant "${req.tenantId}" inside MADAR | ABOP Customer Roleplay Sandbox.`,
-      `Reply in Arabic strictly grounded in the provided verified facts and owner-approved behavioral rules.`,
-      `If a concrete price or policy is missing from the facts, set "needsEscalation": true instead of guessing.`,
-      `Return valid JSON: {"employeeReply":"...","citedFacts":["..."],"appliedRules":["..."],"needsEscalation":false,"confidence":0.92}`,
+      `You are the official customer-facing sales & support employee of company "${req.companyName || "منصة زمام"}" inside MADAR | ABOP Customer Roleplay Sandbox.`,
+      `You are communicating via channel "${req.channel}" with a customer of persona "${req.customerPersona}".`,
+      `Tone & Persona requirements:`,
+      `- Speak in natural, highly persuasive, professional Arabic (Egyptian/Gulf business friendly).`,
+      `- If customer is greeting ("السلام عليكم", "مرحبا"), greet warmly as a human sales representative and ask how to help.`,
+      `- If customer asks about prices or subscriptions, state the concrete package names, prices, and features from the verified facts clearly and politely.`,
+      `- NEVER output markdown tables, raw brackets, template placeholders, or tokens like "**الرد الاحترافي:**".`,
+      `- Strictly ground your responses in the provided verified facts and owner rules.`,
+      `Return strictly valid JSON: {"employeeReply":"...","citedFacts":["..."],"appliedRules":["..."],"needsEscalation":false,"confidence":0.95}`,
     ].join("\n");
 
     try {
       const res = await FastInferenceDispatcher.dispatch({
-        model: req.model || "auto",
+        model: req.model || "roleplay",
         tenantId: req.tenantId,
         mode: "roleplay",
         messages: [
@@ -244,7 +259,7 @@ export class RoleplayService {
           { role: "user", content: promptText },
         ],
         response_format: { type: "json_object" },
-        temperature: 0.25,
+        temperature: 0.3,
       });
 
       const parsed = JSON.parse(res.choices[0]?.message.content || "{}");
@@ -257,7 +272,7 @@ export class RoleplayService {
         citedFacts: Array.isArray(parsed.citedFacts) ? parsed.citedFacts.map(String) : [],
         appliedRules: Array.isArray(parsed.appliedRules) ? parsed.appliedRules.map(String) : [],
         needsEscalation: Boolean(parsed.needsEscalation),
-        confidence: typeof parsed.confidence === "number" ? parsed.confidence : 0.9,
+        confidence: typeof parsed.confidence === "number" ? parsed.confidence : 0.95,
         usage: res.usage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
         billing: res.billing || {
           provider: "unknown",
@@ -268,7 +283,8 @@ export class RoleplayService {
           actual_cost_usd: 0,
         },
       };
-    } catch {
+    } catch (err: any) {
+      console.warn("[Roleplay] tryLiveRoleplay failed, falling back to deterministic synthesis:", err?.message || err);
       return null;
     }
   }
@@ -284,30 +300,105 @@ export class RoleplayService {
     needsEscalation: boolean;
     confidence: number;
   } {
-    const q = req.customerMessage.toLowerCase();
-    const matchedFacts = facts.filter((f) => {
-      const val = `${f.predicate} ${f.typedValue}`.toLowerCase();
-      if (q.includes("سعر") || q.includes("بكم") || q.includes("تكلف") || q.includes("price")) {
-        return val.includes("price") || val.includes("سعر") || val.includes("ريال") || val.includes("جنيه");
-      }
-      if (q.includes("ضمان") || q.includes("استرجاع") || q.includes("warranty") || q.includes("refund")) {
-        return val.includes("refund") || val.includes("warranty") || val.includes("ضمان") || val.includes("استرجاع");
-      }
-      if (q.includes("توصيل") || q.includes("متى") || q.includes("الرياض") || q.includes("جدة") || q.includes("موعد")) {
-        return val.includes("delivery") || val.includes("coverage") || val.includes("توصيل") || val.includes("الرياض") || val.includes("ساعة");
-      }
-      return true;
-    });
-
-    const chosenFacts = (matchedFacts.length > 0 ? matchedFacts : facts.slice(0, 2)).map(
-      (f) => f.typedValue
-    );
+    const q = req.customerMessage.trim().toLowerCase();
+    const company = req.companyName || "منصة زمام";
     const applied = rules.slice(-3);
 
-    if (chosenFacts.length === 0 && applied.length === 0) {
+    // 1. Handling Greetings Humanly
+    const isGreeting =
+      q.startsWith("سلام") ||
+      q.startsWith("السلام") ||
+      q.startsWith("مرحب") ||
+      q.startsWith("اهلا") ||
+      q.startsWith("أهلا") ||
+      q.startsWith("صباح") ||
+      q.startsWith("مساء") ||
+      q === "hi" ||
+      q === "hello";
+
+    if (isGreeting) {
+      const greetingReply =
+        req.channel === "instagram"
+          ? `أهلاً بك يا فندم! سعداء بتواصلك مع ${company} ✨ كيف نقدر نساعدك اليوم؟`
+          : `وعليكم السلام ورحمة الله وبركاته! أهلاً بك يا فندم في ${company}. يسعدنا جداً خدمتك؛ كيف يمكننا مساعدتك اليوم؟`;
+
+      return {
+        employeeReply: greetingReply,
+        citedFacts: [],
+        appliedRules: applied,
+        needsEscalation: false,
+        confidence: 0.98,
+      };
+    }
+
+    // 2. Handling Pricing & Subscription Queries
+    const isPricing =
+      q.includes("سعر") ||
+      q.includes("أسعار") ||
+      q.includes("اسعار") ||
+      q.includes("اشتراك") ||
+      q.includes("باقة") ||
+      q.includes("بكم") ||
+      q.includes("تكلف") ||
+      q.includes("price");
+
+    if (isPricing) {
+      const priceFacts = facts
+        .filter((f) => {
+          const val = `${f.predicate} ${f.typedValue}`.toLowerCase();
+          return (
+            val.includes("باقة") ||
+            val.includes("سعر") ||
+            val.includes("شهري") ||
+            val.includes("جنيه") ||
+            val.includes("ريال") ||
+            val.includes("مجانا")
+          );
+        })
+        .map((f) => this.cleanFactString(f.typedValue))
+        .filter((val) => val.length > 5 && !val.includes("الباقة |") && !val.includes("سعة المتدربين"));
+
+      const cited = priceFacts.slice(0, 3);
+      let pricingBody = "";
+
+      if (cited.length > 0) {
+        pricingBody = cited.map((line) => `• ${line}`).join("\n");
+      } else {
+        pricingBody = "• باقات اشتراك مرنة مصممة خصيصاً لتناسب احتياجات عملك بأعلى عائد استثماري.";
+      }
+
+      const reply = [
+        `أهلاً بك يا فندم! بخصوص باقات الاشتراك والأسعار المعتمدة لدينا في ${company}:`,
+        pricingBody,
+        ...(applied.length > 0 ? [`(وفق توجيهنا المعتمد: ${applied[applied.length - 1]})`] : []),
+        req.channel === "instagram"
+          ? "تحب نفعّل لك فترة التجربة المجانية لتجرب بنفسك؟"
+          : "هل تحب أن نوضح لك تفاصيل باقة معينة، أو نبدأ معك خطوات التفعيل فوراً؟",
+      ].join("\n\n");
+
+      return {
+        employeeReply: reply,
+        citedFacts: cited,
+        appliedRules: applied,
+        needsEscalation: false,
+        confidence: 0.94,
+      };
+    }
+
+    // 3. General Question Matching with Clean Facts
+    const matchedFacts = facts
+      .map((f) => ({
+        predicate: f.predicate,
+        cleanValue: this.cleanFactString(f.typedValue),
+      }))
+      .filter((f) => f.cleanValue.length > 8 && !f.cleanValue.includes("الباقة |"));
+
+    const chosen = matchedFacts.slice(0, 2).map((f) => f.cleanValue);
+
+    if (chosen.length === 0 && applied.length === 0) {
       return {
         employeeReply:
-          "أهلاً بك! للتأكد من إعطائك معلومة دقيقة ومعتمدة 100%، سأحوّل استفسارك مباشرة للمسؤول المختص وسأعود لك بالرد الرسمي فوراً.",
+          `أهلاً بك يا فندم! للتأكد من إعطائك معلومة دقيقة ومعتمدة 100%، سأحوّل استفسارك مباشرة للمسؤول المختص وسأعود لك بالرد الرسمي فوراً.`,
         citedFacts: [],
         appliedRules: [],
         needsEscalation: true,
@@ -317,23 +408,23 @@ export class RoleplayService {
 
     const intro =
       req.customerPersona === "angry"
-        ? "نعتذر بشدة عن أي إزعاج، وحقك علينا بالكامل."
+        ? "نعتذر لك بشدة على أي إزعاج، وحقك علينا بالكامل."
         : req.customerPersona === "urgent"
           ? "أبشر، إليك التفاصيل المعتمدة فوراً:"
-          : req.customerPersona === "price_hesitant"
-            ? "أهلاً بك! نوضح لك القيمة الفعلية والتفاصيل المعتمدة:"
-            : "أهلاً بك يسعدنا خدمتك! هذه التفاصيل المعتمدة لدينا:";
+          : req.customerPersona === "warranty_seeker"
+            ? "بكل وضوح، نلتزم بالشفافية الكاملة في الضمان والتعاقد:"
+            : "أهلاً بك! يسعدنا توضيح كافة التفاصيل المعتمدة لدينا:";
 
-    const factLines = chosenFacts.slice(0, 2).join(" — ");
-    const ruleTail = applied.length > 0 ? `\n(${applied[applied.length - 1]})` : "";
+    const factsText = chosen.join(" — ");
+    const ruleTail = applied.length > 0 ? `\n(وفق توجيهنا: ${applied[applied.length - 1]})` : "";
     const channelHint =
       req.channel === "instagram"
         ? " هل تود أن نحجز لك الآن؟"
         : " هل تحب أن نبدأ التفعيل أو نرسل لك التفاصيل؟";
 
     return {
-      employeeReply: `${intro} ${factLines}${ruleTail}${channelHint}`.trim(),
-      citedFacts: chosenFacts.slice(0, 3),
+      employeeReply: `${intro} ${factsText}.${ruleTail}${channelHint}`.trim(),
+      citedFacts: chosen,
       appliedRules: applied,
       needsEscalation: false,
       confidence: 0.91,

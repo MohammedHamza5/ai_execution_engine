@@ -57,7 +57,10 @@ export class GroqProviderAdapter implements ProviderAdapter {
       };
     }
 
-    const model = request.modelId || "qwen/qwen3.8-27b";
+    let model = request.modelId || "qwen/qwen3.8-27b";
+    if (model.includes("llama-3.3") || model.includes("llama-3.1") || model.includes("70b") || model.includes("8b")) {
+      model = "qwen/qwen3.8-27b";
+    }
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 30000);
 
