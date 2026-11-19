@@ -1,4 +1,5 @@
 import { StructuredToolCall } from "../../domain/copilot/types.js";
+import type { ModelIntelligenceReport } from "./modelIntelligenceService.js";
 
 export type Role = "system" | "user" | "assistant";
 
@@ -54,6 +55,7 @@ export interface ChatCompletionResponse {
     total_tokens: number;
   };
   billing?: BillingUsage;
+  _intelligence?: ModelIntelligenceReport;
 }
 
 export interface ProviderCandidate {

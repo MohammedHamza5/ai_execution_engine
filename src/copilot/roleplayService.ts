@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { FastInferenceDispatcher } from "../engine/fastGateway/fastDispatcher.js";
 import { BillingUsage } from "../engine/fastGateway/types.js";
+import type { ModelIntelligenceReport } from "../engine/fastGateway/modelIntelligenceService.js";
 import { embeddingsDispatcher } from "../engine/fastGateway/embeddingsDispatcher.js";
 import { vectorMemory } from "../memory/vectorMemory.js";
 import {
@@ -23,6 +24,7 @@ export interface RoleplayTurnResult {
   usedLiveAi: boolean;
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
   billing: BillingUsage;
+  _intelligence?: ModelIntelligenceReport;
 }
 
 export interface RoleplayFeedbackResult {
@@ -94,6 +96,7 @@ export class RoleplayService {
     let appliedRules: string[] = [];
     let needsEscalation = false;
     let confidence = 0.88;
+    let modelIntelligence: ModelIntelligenceReport | undefined;
     let usage = {
       prompt_tokens: Math.ceil(promptText.length / 4),
       completion_tokens: 0,
@@ -119,6 +122,7 @@ export class RoleplayService {
         confidence = live.confidence;
         usage = live.usage;
         billing = live.billing;
+        modelIntelligence = live._intelligence;
       }
     }
 
@@ -151,6 +155,7 @@ export class RoleplayService {
       usedLiveAi,
       usage,
       billing,
+      _intelligence: modelIntelligence,
     };
   }
 
@@ -236,6 +241,7 @@ export class RoleplayService {
     confidence: number;
     usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
     billing: BillingUsage;
+    _intelligence?: ModelIntelligenceReport;
   } | null> {
     const systemInstruction = [
       `You are the official customer-facing sales & support employee of company "${req.companyName || "منصة زمام"}" inside MADAR | ABOP Customer Roleplay Sandbox.`,
@@ -282,6 +288,7 @@ export class RoleplayService {
           total_tokens: res.usage?.total_tokens || 0,
           actual_cost_usd: 0,
         },
+        _intelligence: res._intelligence,
       };
     } catch (err: any) {
       console.warn("[Roleplay] tryLiveRoleplay failed, falling back to deterministic synthesis:", err?.message || err);

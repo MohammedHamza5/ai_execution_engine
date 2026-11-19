@@ -4,6 +4,7 @@ import { CognitiveIntentAnalyzer } from "./intentAnalyzer.js";
 import { swarmSmoother } from "./swarmConcurrencySmoother.js";
 import { ProviderAdapterRegistry } from "../../adapters/adapterRegistry.js";
 import { generateUUIDv7 } from "../../domain/common/id.js";
+import { modelIntelligenceService, ModelLivenessCard } from "./modelIntelligenceService.js";
 
 const registry = new ProviderAdapterRegistry(true);
 
@@ -15,10 +16,22 @@ export class FastInferenceDispatcher {
     const chain = this.buildCandidateChain(modelHint, req);
     let lastError: Error | null = null;
 
-    for (const candidate of chain) {
+    for (const rawCandidate of chain) {
+      // 1. Auto-Upgrade Check (Check 2: Is there a newer and stronger model available?)
+      const upgradeRes = modelIntelligenceService.resolveAutoUpgrade(rawCandidate);
+      const candidate = upgradeRes.candidate;
+
+      // 2. Health & Liveness Gate (Check 1: Is the model working and responding or out of service?)
+      const isHealthy = modelIntelligenceService.isModelHealthy(candidate.provider, candidate.model);
+      if (!isHealthy) {
+        console.warn(`[FastDispatcher] Skipping candidate ${candidate.provider}/${candidate.model} - marked OUT_OF_SERVICE or in COOLDOWN.`);
+        continue;
+      }
+
       const adapter = registry.getAdapter(candidate.provider);
       if (!adapter) continue;
 
+      const startTime = Date.now();
       try {
         const result = await swarmSmoother.schedule(candidate.provider, async (keyInfo) => {
           const reqId = generateUUIDv7();
@@ -51,6 +64,10 @@ export class FastInferenceDispatcher {
           }
         });
 
+        const latencyMs = Date.now() - startTime;
+        // Record success in health & liveness watchdog
+        modelIntelligenceService.recordSuccess(candidate.provider, candidate.model, latencyMs);
+
         let cleanText = typeof result.outputText === "string" 
           ? result.outputText 
           : JSON.stringify(result.outputText ?? "");
@@ -70,6 +87,16 @@ export class FastInferenceDispatcher {
           result.usage.inputTokens,
           result.usage.outputTokens
         );
+
+        // Build dual-check intelligence telemetry
+        const intelligence = modelIntelligenceService.buildIntelligenceReport({
+          modelRequested: modelHint,
+          candidate,
+          latencyMs,
+          autoUpgraded: upgradeRes.autoUpgraded,
+          upgradeNoteAr: upgradeRes.upgradeNoteAr,
+          upgradeNoteEn: upgradeRes.upgradeNoteEn,
+        });
 
         return {
           id: `chatcmpl-${generateUUIDv7()}`,
@@ -96,14 +123,53 @@ export class FastInferenceDispatcher {
             total_tokens: result.usage.totalTokens,
             actual_cost_usd: actualCostUsd,
           },
+          _intelligence: intelligence,
         };
       } catch (err: any) {
+        const latencyMs = Date.now() - startTime;
+        // Record failure in health & liveness watchdog
+        modelIntelligenceService.recordFailure(candidate.provider, candidate.model, err, latencyMs);
         console.warn(`[FastDispatcher] Candidate ${candidate.provider}/${candidate.model} failed:`, err?.message || err);
         lastError = err;
       }
     }
 
     throw new Error(`All provider tiers failed in FastInferenceDispatcher. Last error: ${lastError?.message || "No keys available"}`);
+  }
+
+  public static async probeModel(provider: string, model: string): Promise<ModelLivenessCard> {
+    const key = keyPoolManager.getNextKey(provider);
+    if (!key) {
+      modelIntelligenceService.recordFailure(provider, model, new Error("No API keys configured"));
+      return modelIntelligenceService.getLivenessCard(provider, model);
+    }
+    const adapter = registry.getAdapter(provider);
+    if (!adapter) {
+      modelIntelligenceService.recordFailure(provider, model, new Error(`No adapter found for provider ${provider}`));
+      return modelIntelligenceService.getLivenessCard(provider, model);
+    }
+
+    const start = Date.now();
+    try {
+      const reqId = generateUUIDv7();
+      await adapter.execute({
+        requestId: reqId,
+        taskId: reqId,
+        stepId: reqId,
+        attemptId: reqId,
+        resourceId: reqId,
+        modelId: model,
+        prompt: "ping",
+        parameters: { maxOutputTokens: 5, temperature: 0.1 } as any,
+      }, key.apiKey);
+      const latency = Date.now() - start;
+      modelIntelligenceService.recordSuccess(provider, model, latency);
+    } catch (err: any) {
+      const latency = Date.now() - start;
+      modelIntelligenceService.recordFailure(provider, model, err, latency);
+    }
+
+    return modelIntelligenceService.getLivenessCard(provider, model);
   }
 
   public static estimateCostUsd(provider: string, model: string, inTokens: number, outTokens: number): number {
@@ -157,7 +223,7 @@ export class FastInferenceDispatcher {
       return [
         { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
         { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
-        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
         { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", apiKey: "" },
       ];
     }
@@ -168,7 +234,7 @@ export class FastInferenceDispatcher {
         { provider: "openrouter", model: "deepseek/deepseek-r1:free", apiKey: "" },
         { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
         { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
-        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
       ];
     }
 
@@ -177,7 +243,7 @@ export class FastInferenceDispatcher {
       return [
         { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
         { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
-        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
       ];
     }
 
@@ -186,7 +252,7 @@ export class FastInferenceDispatcher {
       return [
         { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
         { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
-        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
       ];
     }
 

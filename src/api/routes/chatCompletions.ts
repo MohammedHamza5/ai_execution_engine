@@ -10,6 +10,7 @@ import {
   resolveStrictTenantNamespace,
   TenantIsolationError,
 } from "../../memory/tenantNamespace.js";
+import { modelIntelligenceService } from "../../engine/fastGateway/modelIntelligenceService.js";
 
 const chatSchema = z.object({
   model: z.string().optional(),
@@ -288,7 +289,25 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         context_window: 8192,
       },
     ];
-    return reply.send({ object: "list", data: models });
+    const enriched = models.map((m) => {
+      const card = modelIntelligenceService.getLivenessCard(m.owned_by, m.id);
+      const currency = modelIntelligenceService.analyzeCurrency(m.id, m.owned_by);
+      return {
+        ...m,
+        health: {
+          status: card.status,
+          is_alive: card.is_alive,
+          latency_ms: card.latencyP95Ms,
+        },
+        currency: {
+          tier: currency.tier,
+          is_latest_generation: currency.is_latest_generation,
+          has_superior_alternative: currency.has_superior_alternative,
+          superior_alternative: currency.superior_model,
+        },
+      };
+    });
+    return reply.send({ object: "list", data: enriched });
   });
 
   // GET /v1/fleet/stats -> Active/cooldown keys count across all 18 keys & swarm concurrency

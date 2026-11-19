@@ -10,6 +10,7 @@ import { embeddingsRoutes } from "./routes/embeddings.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { multimodalIntakeRoutes } from "./routes/multimodalIntake.js";
 import { roleplayRoutes } from "./routes/roleplay.js";
+import { modelsHealthRoutes } from "./routes/modelsHealth.js";
 import { authPreHandler } from "./auth/authHook.js";
 
 export function buildServer(): FastifyInstance {
@@ -60,6 +61,7 @@ export function buildServer(): FastifyInstance {
   app.register(memoryRoutes);
   app.register(multimodalIntakeRoutes);
   app.register(roleplayRoutes);
+  app.register(modelsHealthRoutes);
 
   return app;
 }
