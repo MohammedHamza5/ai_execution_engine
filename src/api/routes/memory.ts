@@ -33,6 +33,11 @@ const deleteSchema = z.object({
   recordId: z.string().min(1),
 });
 
+const clearSchema = z.object({
+  tenantId: z.string().min(1),
+  namespace: z.string().min(1).optional(),
+});
+
 export async function memoryRoutes(fastify: FastifyInstance): Promise<void> {
   // POST /v1/memory/store -> Embeds content and stores in strict tenant-isolated memory
   fastify.post("/v1/memory/store", async (request: FastifyRequest, reply: FastifyReply) => {
@@ -140,7 +145,7 @@ export async function memoryRoutes(fastify: FastifyInstance): Promise<void> {
         requireTenant: true,
       });
 
-      const records = vectorMemory.listNamespace(resolved.namespace);
+      const records = await vectorMemory.listNamespaceAsync(resolved.namespace);
       return reply.send({
         success: true,
         tenantId: resolved.tenantId,
@@ -188,6 +193,37 @@ export async function memoryRoutes(fastify: FastifyInstance): Promise<void> {
         return reply.status(err.statusCode).send({ error: err.code, message: err.message });
       }
       return reply.status(500).send({ error: err.message || "Failed to delete memory" });
+    }
+  });
+
+  // POST /v1/memory/clear -> Clears all stored memories inside a strict tenant namespace
+  fastify.post("/v1/memory/clear", async (request: FastifyRequest, reply: FastifyReply) => {
+    const parse = clearSchema.safeParse(request.body);
+    if (!parse.success) {
+      return reply.status(400).send({ error: "Invalid clear schema", details: parse.error.format() });
+    }
+
+    try {
+      const resolved = resolveStrictTenantNamespace({
+        request,
+        bodyTenantId: parse.data.tenantId,
+        namespace: parse.data.namespace,
+        defaultSubNamespace: "business_knowledge",
+        requireTenant: true,
+      });
+
+      const clearedCount = await vectorMemory.clearNamespaceAsync(resolved.namespace);
+      return reply.send({
+        success: true,
+        clearedCount,
+        tenantId: resolved.tenantId,
+        namespace: resolved.namespace,
+      });
+    } catch (err: any) {
+      if (err instanceof TenantIsolationError) {
+        return reply.status(err.statusCode).send({ error: err.code, message: err.message });
+      }
+      return reply.status(500).send({ error: err.message || "Failed to clear memory" });
     }
   });
 }

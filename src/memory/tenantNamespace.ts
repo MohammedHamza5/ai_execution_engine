@@ -22,10 +22,7 @@ const TENANT_NS_PATTERN = /^tenant:([^:]+):(.+)$/i;
 function isPlatformWildcardKey(request?: FastifyRequest): boolean {
   const ctx = request?.authContext;
   if (!ctx) return false;
-  return (
-    (ctx.keyId === "master-key" || ctx.keyId === "sovereign-key") &&
-    ctx.scopes.includes("*")
-  );
+  return ctx.keyId === "master-key" && ctx.scopes.includes("*");
 }
 
 /**

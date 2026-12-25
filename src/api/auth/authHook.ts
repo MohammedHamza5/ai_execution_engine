@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { FastifyRequest, FastifyReply } from "fastify";
 import { apiKeyService, AuthContext } from "./apiKeyService.js";
 
@@ -8,6 +9,15 @@ declare module "fastify" {
 }
 
 const PUBLIC_PREFIXES = ["/health", "/readiness", "/dashboard", "/favicon.ico", "/v1/models", "/v1/fleet/stats"];
+
+function safeKeyEquals(provided: string, expected: string): boolean {
+  const providedBuf = Buffer.from(provided, "utf8");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  if (providedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return timingSafeEqual(providedBuf, expectedBuf);
+}
 
 export async function authPreHandler(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   const url = request.url.split("?")[0];
@@ -29,21 +39,12 @@ export async function authPreHandler(request: FastifyRequest, reply: FastifyRepl
     }
   }
 
-  // If key is provided, validate strictly
+  // If key is provided, validate strictly (constant-time master key compare + DB API key check)
   if (rawKey) {
-    const masterKey = process.env.MASTER_API_KEY || process.env.ENGINE_API_KEY;
-    if (masterKey && rawKey === masterKey) {
+    const masterKey = (process.env.MASTER_API_KEY || process.env.ENGINE_API_KEY || "").trim();
+    if (masterKey && safeKeyEquals(rawKey, masterKey)) {
       request.authContext = {
         keyId: "master-key",
-        tenantId: "00000000-0000-0000-0000-000000000001",
-        scopes: ["*"],
-      };
-      return;
-    }
-
-    if (rawKey === "sovereign-fleet" || rawKey.startsWith("sovereign-")) {
-      request.authContext = {
-        keyId: "sovereign-key",
         tenantId: "00000000-0000-0000-0000-000000000001",
         scopes: ["*"],
       };
@@ -62,8 +63,8 @@ export async function authPreHandler(request: FastifyRequest, reply: FastifyRepl
     return;
   }
 
-  // Enforce mandatory key if REQUIRE_API_KEY environment variable is set
-  if (process.env.REQUIRE_API_KEY === "true") {
+  // Enforce mandatory key in production or whenever REQUIRE_API_KEY=true
+  if (process.env.REQUIRE_API_KEY === "true" || process.env.NODE_ENV === "production") {
     reply.status(401).send({
       error: "MISSING_API_KEY",
       message: "Authentication required. Provide an API key via X-API-Key or Authorization header",

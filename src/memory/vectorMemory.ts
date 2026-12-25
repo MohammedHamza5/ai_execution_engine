@@ -13,6 +13,7 @@ export interface MemoryRecord {
 
 export class VectorMemoryStore {
   private localStore: Map<string, MemoryRecord[]> = new Map();
+  private hydratedNamespaces: Set<string> = new Set();
   private dbInitialized = false;
 
   public async initDb(): Promise<void> {
@@ -37,6 +38,42 @@ export class VectorMemoryStore {
     }
   }
 
+  public async hydrateNamespace(namespace: string): Promise<void> {
+    const ns = namespace.toLowerCase();
+    if (this.hydratedNamespaces.has(ns)) return;
+    try {
+      await this.initDb();
+      if (!this.dbInitialized) return;
+      const res = await db.query(
+        `SELECT id, namespace, content, metadata, embedding, created_at
+         FROM system.agent_memories
+         WHERE namespace = $1
+         ORDER BY created_at ASC`,
+        [ns]
+      );
+      const localExisting = this.localStore.get(ns) || [];
+      const seenIds = new Set(localExisting.map((r) => r.id));
+      const merged: MemoryRecord[] = [...localExisting];
+      for (const row of res.rows) {
+        if (seenIds.has(row.id)) continue;
+        merged.push({
+          id: row.id,
+          namespace: row.namespace,
+          content: row.content,
+          metadata: row.metadata || {},
+          embedding: Array.isArray(row.embedding) ? row.embedding.map(Number) : [],
+          createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+        });
+      }
+      if (merged.length > 0) {
+        this.localStore.set(ns, merged);
+      }
+      this.hydratedNamespaces.add(ns);
+    } catch {
+      // Postgres unavailable; continue with local store
+    }
+  }
+
   public async store(
     namespace: string,
     content: string,
@@ -57,7 +94,7 @@ export class VectorMemoryStore {
     existing.push(record);
     this.localStore.set(record.namespace, existing);
 
-    // Attempt PostgreSQL persistence asynchronously
+    // Attempt PostgreSQL persistence
     try {
       await this.initDb();
       if (this.dbInitialized) {
@@ -81,6 +118,9 @@ export class VectorMemoryStore {
     minScore = -1.0
   ): Promise<MemoryRecord[]> {
     const ns = namespace.toLowerCase();
+    if (!this.hydratedNamespaces.has(ns)) {
+      await this.hydrateNamespace(ns);
+    }
     const records = this.localStore.get(ns) || [];
 
     const scored = records
@@ -112,11 +152,42 @@ export class VectorMemoryStore {
   }
 
   public clearNamespace(namespace: string): void {
-    this.localStore.delete(namespace.toLowerCase());
+    const ns = namespace.toLowerCase();
+    this.localStore.delete(ns);
+    this.hydratedNamespaces.delete(ns);
+  }
+
+  public async clearNamespaceAsync(namespace: string): Promise<number> {
+    const ns = namespace.toLowerCase();
+    const localCount = (this.localStore.get(ns) || []).length;
+    this.localStore.delete(ns);
+    this.hydratedNamespaces.add(ns);
+
+    try {
+      await this.initDb();
+      if (this.dbInitialized) {
+        const res = await db.query(
+          `DELETE FROM system.agent_memories WHERE namespace = $1`,
+          [ns]
+        );
+        return Math.max(localCount, res.rowCount ?? 0);
+      }
+    } catch {
+      // Local store deletion already applied
+    }
+    return localCount;
   }
 
   public listNamespace(namespace: string): MemoryRecord[] {
     return [...(this.localStore.get(namespace.toLowerCase()) || [])];
+  }
+
+  public async listNamespaceAsync(namespace: string): Promise<MemoryRecord[]> {
+    const ns = namespace.toLowerCase();
+    if (!this.hydratedNamespaces.has(ns)) {
+      await this.hydrateNamespace(ns);
+    }
+    return [...(this.localStore.get(ns) || [])];
   }
 
   public async deleteRecord(namespace: string, recordId: string): Promise<boolean> {
@@ -149,6 +220,27 @@ export class VectorMemoryStore {
       if (key.startsWith(prefix)) {
         this.localStore.delete(key);
       }
+    }
+    for (const key of Array.from(this.hydratedNamespaces.values())) {
+      if (key.startsWith(prefix)) {
+        this.hydratedNamespaces.delete(key);
+      }
+    }
+  }
+
+  public async clearTenantAsync(tenantId: string): Promise<void> {
+    const prefix = `tenant:${tenantId.toLowerCase()}:`;
+    this.clearTenant(tenantId);
+    try {
+      await this.initDb();
+      if (this.dbInitialized) {
+        await db.query(
+          `DELETE FROM system.agent_memories WHERE namespace LIKE $1`,
+          [`${prefix}%`]
+        );
+      }
+    } catch {
+      // Local store deletion already applied
     }
   }
 }

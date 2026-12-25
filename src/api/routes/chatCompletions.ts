@@ -85,10 +85,15 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
           if (relevant.length > 0) {
             const memoryContext = relevant.map(m => `- ${m.content}`).join("\n");
             const tenantLabel = resolvedNs.tenantId ? `Tenant(${resolvedNs.tenantId})` : resolvedNs.namespace;
-            payload.messages.unshift({
-              role: "system",
-              content: `[MADAR | ABOP MULTI-TENANT BUSINESS CONTEXT — ${tenantLabel}]\nVerified company facts, policies, and owner-approved behavioral rules for this tenant only:\n${memoryContext}\nStrictly obey these verified tenant rules, never hallucinate unverified prices or promises, and never cross-reference any external tenant.`
-            });
+            const contextMsg = {
+              role: "system" as const,
+              content: `[TENANT VERIFIED CONTEXT — ${tenantLabel}]\nVerified organization facts, policies, and owner-approved behavioral rules for this tenant only:\n${memoryContext}\nStrictly obey these verified tenant rules, never hallucinate unverified prices or promises, and never cross-reference any external tenant.`,
+            };
+            let insertIdx = 0;
+            while (insertIdx < payload.messages.length && payload.messages[insertIdx].role === "system") {
+              insertIdx++;
+            }
+            payload.messages.splice(insertIdx, 0, contextMsg);
           }
         }
       } catch {
@@ -98,8 +103,9 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
 
     if (payload.stream) {
       reply.raw.setHeader("Content-Type", "text/event-stream");
-      reply.raw.setHeader("Cache-Control", "no-cache");
+      reply.raw.setHeader("Cache-Control", "no-cache, no-transform");
       reply.raw.setHeader("Connection", "keep-alive");
+      reply.raw.setHeader("X-Accel-Buffering", "no");
       reply.raw.setHeader("Access-Control-Allow-Origin", "*");
 
       try {
@@ -128,6 +134,7 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
           created: Math.floor(Date.now() / 1000),
           model,
           choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: fullRes.usage,
         };
         reply.raw.write(`data: ${JSON.stringify(finishChunk)}\n\n`);
         reply.raw.write("data: [DONE]\n\n");

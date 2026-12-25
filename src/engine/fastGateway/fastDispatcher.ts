@@ -45,7 +45,7 @@ export class FastInferenceDispatcher {
                 resourceId: reqId,
                 modelId: candidate.model,
                 prompt,
-                systemInstruction: req.messages?.find((m) => m.role === "system")?.content,
+                systemInstruction: this.mergeSystemInstructions(req),
                 parameters: {
                   temperature: req.temperature ?? 0.7,
                   maxOutputTokens: req.max_tokens ?? 2048,
@@ -201,13 +201,24 @@ export class FastInferenceDispatcher {
     return (inTokens * 0.15 + outTokens * 0.60) / 1_000_000;
   }
 
-  private static formatPrompt(req: ChatCompletionRequest): string {
+  public static mergeSystemInstructions(req: ChatCompletionRequest): string | undefined {
+    const merged = (req.messages || [])
+      .filter((m) => m.role === "system")
+      .map((m) => m.content.trim())
+      .filter(Boolean)
+      .join("\n\n");
+    return merged.length > 0 ? merged : undefined;
+  }
+
+  public static formatPrompt(req: ChatCompletionRequest): string {
     const messages = req.messages || [];
+    const nonSystem = messages.filter((m) => m.role !== "system");
+    const effective = nonSystem.length > 0 ? nonSystem : messages;
     let text = "";
-    if (messages.length === 1 && messages[0].role === "user") {
-      text = messages[0].content;
+    if (effective.length === 1 && effective[0].role === "user") {
+      text = effective[0].content;
     } else {
-      text = messages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n");
+      text = effective.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n");
     }
     if (req.response_format?.type === "json_object" && !/json/i.test(text)) {
       text += "\n\n(Respond with a valid JSON object)";
@@ -262,6 +273,15 @@ export class FastInferenceDispatcher {
         { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
         { provider: "groq", model: "llama-3.1-8b-instant", apiKey: "" },
         { provider: "cloudflare", model: "@cf/meta/llama-3.1-8b-instruct", apiKey: "" },
+      ];
+    }
+
+    // 5b. GLM & Kimi High-Throughput Arabic/General Routing
+    if (hint.includes("glm") || hint.includes("kimi")) {
+      return [
+        { provider: "gemini", model: "gemini-flash-latest", apiKey: "" },
+        { provider: "openrouter", model: "meta-llama/llama-3.3-70b-instruct", apiKey: "" },
+        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
       ];
     }
 

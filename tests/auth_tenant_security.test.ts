@@ -109,6 +109,41 @@ describe("Fastify Auth PreHandler & Tenant Guard", () => {
     expect(body.error).toBe("UNAUTHORIZED");
   });
 
+  it("should reject legacy hardcoded sovereign-fleet bypass key with 401 Unauthorized", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: `/v1/tasks/${generateUUIDv7()}/dag`,
+      headers: {
+        authorization: "Bearer sovereign-fleet",
+      },
+    });
+
+    expect(res.statusCode).toBe(401);
+    const body = JSON.parse(res.body);
+    expect(body.error).toBe("UNAUTHORIZED");
+  });
+
+  it("should accept MASTER_API_KEY via constant-time compare", async () => {
+    const prev = process.env.MASTER_API_KEY;
+    process.env.MASTER_API_KEY = "test_master_key_64chars_secure_value";
+    try {
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/tasks/${generateUUIDv7()}/dag`,
+        headers: {
+          authorization: "Bearer test_master_key_64chars_secure_value",
+        },
+      });
+      expect(res.statusCode).toBe(404);
+    } finally {
+      if (prev === undefined) {
+        delete process.env.MASTER_API_KEY;
+      } else {
+        process.env.MASTER_API_KEY = prev;
+      }
+    }
+  });
+
   it("should accept valid API key in Authorization Bearer header", async () => {
     const res = await app.inject({
       method: "GET",
