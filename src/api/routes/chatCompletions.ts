@@ -11,6 +11,22 @@ import {
   TenantIsolationError,
 } from "../../memory/tenantNamespace.js";
 import { modelIntelligenceService } from "../../engine/fastGateway/modelIntelligenceService.js";
+import { extractTextFromContent } from "../../adapters/multimodalUtils.js";
+import { generateUUIDv7 } from "../../domain/common/id.js";
+
+const contentPartSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("text"),
+    text: z.string(),
+  }),
+  z.object({
+    type: z.literal("image_url"),
+    image_url: z.object({
+      url: z.string().min(1),
+      detail: z.enum(["low", "high", "auto"]).optional(),
+    }),
+  }),
+]);
 
 const chatSchema = z.object({
   model: z.string().optional(),
@@ -18,20 +34,22 @@ const chatSchema = z.object({
   namespace: z.string().optional(),
   tenantId: z.string().optional(),
   mode: z.enum(["standard", "intake", "roleplay", "feedback_learn"]).optional(),
-  messages: z.array(
-    z.object({
-      role: z.enum(["system", "user", "assistant"]),
-      content: z.string(),
-    })
-  ).min(1, "At least one message is required"),
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(["system", "user", "assistant"]),
+        content: z.union([z.string(), z.array(contentPartSchema).min(1)]),
+      })
+    )
+    .min(1, "At least one message is required"),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().positive().optional(),
+  thinking_budget: z.number().int().min(0).max(8192).optional(),
   stream: z.boolean().optional(),
   response_format: z.object({ type: z.enum(["text", "json_object"]) }).optional(),
 });
 
 export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<void> {
-  // POST /v1/chat/completions -> Direct ultra-fast inference with strict MADAR | ABOP tenant isolation
   fastify.post("/v1/chat/completions", async (request: FastifyRequest, reply: FastifyReply) => {
     const parse = chatSchema.safeParse(request.body);
     if (!parse.success) {
@@ -45,6 +63,27 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
     }
 
     const payload = parse.data as ChatCompletionRequest;
+
+    // Validate image count & size up front (400 instead of 502)
+    try {
+      const images = FastInferenceDispatcher.extractImages(payload);
+      if (images.length > 3) {
+        return reply.status(400).send({
+          error: {
+            message: "Maximum 3 images allowed per multimodal request",
+            type: "invalid_request_error",
+          },
+        });
+      }
+    } catch (imgErr: any) {
+      return reply.status(400).send({
+        error: {
+          message: imgErr?.message || "Invalid multimodal image_url payload",
+          type: "invalid_request_error",
+        },
+      });
+    }
+
     let resolvedNs: ReturnType<typeof resolveStrictTenantNamespace> | null = null;
 
     if (
@@ -73,17 +112,18 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
       }
     }
 
-    // Multi-Tenant MADAR | ABOP Business Memory & Sovereign Guardrail Injection
+    // Multi-Tenant Business / Coach DNA Memory Injection
     if (resolvedNs && (resolvedNs.isTenantScoped || resolvedNs.namespace !== "default")) {
       try {
-        const lastUserMsg = [...payload.messages].reverse().find(m => m.role === "user")?.content || "";
+        const lastUserRaw = [...payload.messages].reverse().find((m) => m.role === "user")?.content;
+        const lastUserMsg = lastUserRaw ? extractTextFromContent(lastUserRaw) : "";
         if (lastUserMsg) {
           const emb = await embeddingsDispatcher.getEmbeddings(lastUserMsg);
           const memories = await vectorMemory.search(resolvedNs.namespace, emb.embeddings[0], 4);
-          const relevant = memories.filter(m => (m.score ?? 0) > 0.35);
+          const relevant = memories.filter((m) => (m.score ?? 0) > 0.35);
 
           if (relevant.length > 0) {
-            const memoryContext = relevant.map(m => `- ${m.content}`).join("\n");
+            const memoryContext = relevant.map((m) => `- ${m.content}`).join("\n");
             const tenantLabel = resolvedNs.tenantId ? `Tenant(${resolvedNs.tenantId})` : resolvedNs.namespace;
             const contextMsg = {
               role: "system" as const,
@@ -108,31 +148,24 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
       reply.raw.setHeader("X-Accel-Buffering", "no");
       reply.raw.setHeader("Access-Control-Allow-Origin", "*");
 
+      const streamId = `chatcmpl-${generateUUIDv7()}`;
       try {
-        const fullRes = await FastInferenceDispatcher.dispatch(payload);
-        const text = fullRes.choices[0]?.message.content || "";
-        const id = fullRes.id;
-        const model = fullRes.model;
-
-        // Stream words rapidly to client
-        const words = text.split(/(\s+)/);
-        for (const word of words) {
-          if (!word) continue;
+        const fullRes = await FastInferenceDispatcher.dispatchStream(payload, (delta, modelLabel) => {
           const chunk = {
-            id,
+            id: streamId,
             object: "chat.completion.chunk",
             created: Math.floor(Date.now() / 1000),
-            model,
-            choices: [{ index: 0, delta: { content: word }, finish_reason: null }],
+            model: modelLabel,
+            choices: [{ index: 0, delta: { content: delta }, finish_reason: null }],
           };
           reply.raw.write(`data: ${JSON.stringify(chunk)}\n\n`);
-        }
+        });
 
         const finishChunk = {
-          id,
+          id: streamId,
           object: "chat.completion.chunk",
           created: Math.floor(Date.now() / 1000),
-          model,
+          model: fullRes.model,
           choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
           usage: fullRes.usage,
         };
@@ -160,7 +193,6 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
     }
   });
 
-  // GET /v1/models -> Standard OpenAI list of models
   fastify.get("/v1/models", async (_request: FastifyRequest, reply: FastifyReply) => {
     const models = [
       {
@@ -171,69 +203,45 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         permission: [],
         root: "auto",
         parent: null,
-        description: "Master Cognitive Orchestrator: Smart semantic auto-routing across 17 keys and 5 providers",
+        description: "Master Cognitive Orchestrator v2.0: Multimodal & Text Auto-Routing across 17 keys and 4 providers",
         tier: "flagship",
         context_window: 1048576,
       },
       {
-        id: "free/gemini-3.8-flash",
+        id: "vision_meal",
         object: "model",
         created: 1735689600,
-        owned_by: "google",
+        owned_by: "gemini",
         permission: [],
-        root: "free/gemini-3.8-flash",
+        root: "gemini-2.5-flash",
         parent: null,
-        description: "Google 2026 Next-Gen Flagship: 1M Context Window, Deep Analytics, Long Documents & Multimodal",
+        description: "Multimodal Meal Vision Chain: Gemini 2.5 Flash -> Groq Llama 4 Scout -> OpenRouter Vision -> Cloudflare Vision",
+        tier: "flagship",
+        context_window: 1048576,
+      },
+      {
+        id: "gemini-2.5-flash",
+        object: "model",
+        created: 1735689600,
+        owned_by: "gemini",
+        permission: [],
+        root: "gemini-2.5-flash",
+        parent: null,
+        description: "Google Gemini 2.5 Flash Flagship: 1M Context, Native Multimodal Vision, Arabic Reasoning & JSON",
         tier: "tier-1-heavy",
         context_window: 1048576,
       },
       {
-        id: "free/qwen-3.8-max",
+        id: "meta-llama/llama-4-scout-17b-16e-instruct",
         object: "model",
         created: 1735689600,
-        owned_by: "qwen",
+        owned_by: "groq",
         permission: [],
-        root: "free/qwen-3.8-max",
+        root: "meta-llama/llama-4-scout-17b-16e-instruct",
         parent: null,
-        description: "Premier Arabic & Mathematics Titan: Flawless Arabic grammar, Deep Logic, Complex Business & Financial Formulations",
+        description: "Groq LPU Natively Multimodal Llama 4 Scout MoE (109B/17B): Sub-second Vision & Text",
         tier: "tier-1-heavy",
-        context_window: 1048576,
-      },
-      {
-        id: "free/deepseek-v4.1-flash",
-        object: "model",
-        created: 1735689600,
-        owned_by: "deepseek",
-        permission: [],
-        root: "free/deepseek-v4.1-flash",
-        parent: null,
-        description: "Ultra-Fast Diagnostic Reasoning: Root-cause analysis, funnel drop detection, pricing & objection intelligence",
-        tier: "tier-1-heavy",
-        context_window: 1048576,
-      },
-      {
-        id: "free/glm-5.3-flash",
-        object: "model",
-        created: 1735689600,
-        owned_by: "glm",
-        permission: [],
-        root: "free/glm-5.3-flash",
-        parent: null,
-        description: "Instant Conversational Speed: High-throughput client chat, WhatsApp/Instagram bots, sub-second Q&A",
-        tier: "tier-2-fast",
-        context_window: 1048576,
-      },
-      {
-        id: "free/kimi-k3",
-        object: "model",
-        created: 1735689600,
-        owned_by: "moonshot",
-        permission: [],
-        root: "free/kimi-k3",
-        parent: null,
-        description: "Long-Horizon Memory & Multi-Step Instruction Follower: Multi-Tenant Business Copilots & Roleplay",
-        tier: "tier-2-fast",
-        context_window: 1048576,
+        context_window: 131072,
       },
       {
         id: "llama-3.3-70b",
@@ -241,10 +249,10 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         created: 1735689600,
         owned_by: "groq",
         permission: [],
-        root: "llama-3.3-70b",
+        root: "llama-3.3-70b-versatile",
         parent: null,
-        description: "Groq Ultra-Fast LPU Hardware: Realtime Customer Chat & Operations (<400ms Sub-second Latency)",
-        tier: "tier-2-fast",
+        description: "Groq Ultra-Fast LPU Hardware: Llama 3.3 70B Versatile (<400ms Arabic & Coaching Reasoning)",
+        tier: "tier-1-heavy",
         context_window: 131072,
       },
       {
@@ -253,23 +261,23 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         created: 1735689600,
         owned_by: "groq",
         permission: [],
-        root: "llama-3.1-8b",
+        root: "llama-3.1-8b-instant",
         parent: null,
-        description: "Groq Instant Micro-tasks Engine: 72,000 req/day, 850 tok/s for badges, tagging, classification",
-        tier: "tier-3-micro",
+        description: "Groq Instant Micro-tasks Engine: Sub-300ms sentiment, badges, and fast classifications",
+        tier: "tier-2-fast",
         context_window: 131072,
       },
       {
-        id: "gemini-3.8-flash",
+        id: "openrouter/free",
         object: "model",
         created: 1735689600,
-        owned_by: "google",
+        owned_by: "openrouter",
         permission: [],
-        root: "gemini-3.8-flash",
+        root: "openrouter/free",
         parent: null,
-        description: "Google DeepMind Direct Cloud Fleet: High-bandwidth multimodal, 1M+ context & planning tier",
-        tier: "tier-2-fast",
-        context_window: 1048576,
+        description: "OpenRouter Capability-Aware Free Router (Auto-selects active free Vision or Text models)",
+        tier: "tier-1-heavy",
+        context_window: 131072,
       },
       {
         id: "deepseek-r1",
@@ -277,28 +285,28 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         created: 1735689600,
         owned_by: "openrouter",
         permission: [],
-        root: "deepseek-r1",
+        root: "deepseek/deepseek-r1:free",
         parent: null,
-        description: "OpenRouter Deep Reasoning Tier: Multi-step reasoning failover",
+        description: "OpenRouter DeepSeek R1 Reasoning Tier: Multi-step diagnostic & plateau reasoning",
         tier: "tier-1-heavy",
         context_window: 65536,
       },
       {
-        id: "cloudflare-llama-3.1",
+        id: "@cf/meta/llama-4-scout-17b-16e-instruct",
         object: "model",
         created: 1735689600,
         owned_by: "cloudflare",
         permission: [],
-        root: "cloudflare-llama-3.1",
+        root: "@cf/meta/llama-4-scout-17b-16e-instruct",
         parent: null,
-        description: "Serverless Edge Redundancy Tier: Global Edge deployment with zero cold start",
-        tier: "tier-3-micro",
-        context_window: 8192,
+        description: "Cloudflare Workers AI Global Edge Multimodal Llama 4 Scout",
+        tier: "tier-2-fast",
+        context_window: 131072,
       },
     ];
     const enriched = models.map((m) => {
-      const card = modelIntelligenceService.getLivenessCard(m.owned_by, m.id);
-      const currency = modelIntelligenceService.analyzeCurrency(m.id, m.owned_by);
+      const card = modelIntelligenceService.getLivenessCard(m.owned_by, m.root || m.id);
+      const currency = modelIntelligenceService.analyzeCurrency(m.root || m.id, m.owned_by);
       return {
         ...m,
         health: {
@@ -317,10 +325,9 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
     return reply.send({ object: "list", data: enriched });
   });
 
-  // GET /v1/fleet/stats -> Active/cooldown keys count across all 18 keys & swarm concurrency
   fastify.get("/v1/fleet/stats", async (_request: FastifyRequest, reply: FastifyReply) => {
     return reply.send({
-      gateway: "Fast Multi-Tier Gateway",
+      gateway: "Fast Multi-Tier Multimodal Gateway v2.0",
       status: "operational",
       keyPools: keyPoolManager.getStats(),
       swarm: swarmSmoother.getStats(),

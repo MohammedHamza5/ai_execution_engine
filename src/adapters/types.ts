@@ -27,6 +27,25 @@ export interface NormalizedProviderError {
   readonly details?: Record<string, unknown>;
 }
 
+export type MessageContentPart =
+  | {
+      readonly type: "text";
+      readonly text: string;
+    }
+  | {
+      readonly type: "image_url";
+      readonly image_url: {
+        readonly url: string;
+        readonly detail?: "low" | "high" | "auto";
+      };
+    };
+
+export interface NormalizedImagePart {
+  readonly mimeType: string;
+  readonly base64Data?: string;
+  readonly url?: string;
+}
+
 export interface UnifiedRequest {
   readonly requestId: string;
   readonly taskId: string;
@@ -36,11 +55,14 @@ export interface UnifiedRequest {
   readonly modelId: string;
   readonly prompt: string;
   readonly systemInstruction?: string;
+  readonly images?: readonly NormalizedImagePart[];
   readonly timeoutMs?: number;
   readonly parameters?: {
     readonly temperature?: number;
     readonly maxOutputTokens?: number;
     readonly responseFormat?: "text" | "json";
+    readonly thinkingBudget?: number;
+    readonly accountId?: string;
     readonly simulationFault?: ProviderErrorCode | NormalizedProviderError;
     readonly simulationResponse?: string;
   };
@@ -62,5 +84,10 @@ export interface UnifiedResponse {
 export interface ProviderAdapter {
   readonly providerId: string;
   execute(request: UnifiedRequest, secretApiKey?: string): Promise<UnifiedResponse>;
+  executeStream?(
+    request: UnifiedRequest,
+    secretApiKey: string | undefined,
+    onChunk: (deltaText: string) => void
+  ): Promise<UnifiedResponse>;
   normalizeError(error: unknown): NormalizedProviderError;
 }

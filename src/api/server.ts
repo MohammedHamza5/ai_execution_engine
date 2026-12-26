@@ -16,6 +16,7 @@ import { authPreHandler } from "./auth/authHook.js";
 export function buildServer(): FastifyInstance {
   applyPlatformNetworkPolicy();
   const app = Fastify({
+    bodyLimit: 6 * 1024 * 1024, // 6 MB limit for base64 multimodal meal photos
     logger: {
       level: "info",
       serializers: {

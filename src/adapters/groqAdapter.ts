@@ -5,6 +5,7 @@ import {
   NormalizedProviderError,
   ProviderErrorCode,
 } from "./types.js";
+import { toOpenAIMultimodalContent } from "./multimodalUtils.js";
 
 export class GroqProviderAdapter implements ProviderAdapter {
   public readonly providerId = "groq";
@@ -12,6 +13,7 @@ export class GroqProviderAdapter implements ProviderAdapter {
   private simulatedFault: NormalizedProviderError | ProviderErrorCode | null = null;
   private faultSequence: (NormalizedProviderError | ProviderErrorCode | null)[] = [];
   private responseSequence: string[] = [];
+  public lastCapturedPayload: Record<string, unknown> | null = null;
 
   public setSimulatedFault(fault: NormalizedProviderError | ProviderErrorCode | null): void {
     this.simulatedFault = fault;
@@ -29,24 +31,78 @@ export class GroqProviderAdapter implements ProviderAdapter {
     this.simulatedFault = null;
     this.faultSequence = [];
     this.responseSequence = [];
+    this.lastCapturedPayload = null;
+  }
+
+  public static resolveGroqModelId(rawModelId: string, hasImages: boolean): string {
+    const clean = (rawModelId || "").trim();
+    if (hasImages) {
+      if (clean.includes("llama-4-scout") || clean.includes("llama-4-maverick") || clean.includes("vision")) {
+        return clean;
+      }
+      return "meta-llama/llama-4-scout-17b-16e-instruct";
+    }
+
+    // Sanitize fictional/retired slugs without hijacking valid Llama 3.3 / 3.1 / 4 models
+    if (!clean || clean === "qwen/qwen3.8-27b" || clean === "llama-3.3-70b") {
+      return "llama-3.3-70b-versatile";
+    }
+    if (clean === "llama-3.1-8b") {
+      return "llama-3.1-8b-instant";
+    }
+    return clean;
+  }
+
+  private buildRequestBody(request: UnifiedRequest, stream: boolean): { model: string; body: Record<string, unknown> } {
+    const hasImages = Boolean(request.images && request.images.length > 0);
+    const model = GroqProviderAdapter.resolveGroqModelId(request.modelId, hasImages);
+    const userContent = toOpenAIMultimodalContent(request.prompt, request.images);
+
+    const body: Record<string, unknown> = {
+      model,
+      messages: [
+        ...(request.systemInstruction ? [{ role: "system", content: request.systemInstruction }] : []),
+        { role: "user", content: userContent },
+      ],
+      temperature: request.parameters?.temperature ?? 0.2,
+      max_tokens: request.parameters?.maxOutputTokens ?? 2048,
+      ...(stream ? { stream: true } : {}),
+      ...(request.parameters?.responseFormat === "json" && !model.includes("allam")
+        ? { response_format: { type: "json_object" } }
+        : {}),
+    };
+
+    this.lastCapturedPayload = body;
+    return { model, body };
   }
 
   public async execute(request: UnifiedRequest, secretApiKey?: string): Promise<UnifiedResponse> {
     const startTime = Date.now();
 
-    let targetFault = request.parameters?.simulationFault || (this.faultSequence.length > 0 ? this.faultSequence.shift() : null) || this.simulatedFault;
+    const targetFault =
+      request.parameters?.simulationFault ||
+      (this.faultSequence.length > 0 ? this.faultSequence.shift() : null) ||
+      this.simulatedFault;
     if (targetFault) {
       throw typeof targetFault === "string" ? this.createError(targetFault) : targetFault;
     }
 
+    const { body } = this.buildRequestBody(request, false);
+
     if (!secretApiKey || secretApiKey === "simulated-test-key" || secretApiKey.startsWith("simulated-")) {
-      const outputText = this.responseSequence.length > 0
-        ? this.responseSequence.shift()!
-        : request.parameters?.simulationResponse ||
-          (request.parameters?.responseFormat === "json"
-            ? JSON.stringify({ status: "ok", code: 200 })
-            : `[Groq Simulated Response] Executed prompt: "${request.prompt.slice(0, 50)}"`);
-      const inputTokens = Math.ceil(request.prompt.length / 4);
+      const outputText =
+        this.responseSequence.length > 0
+          ? this.responseSequence.shift()!
+          : request.parameters?.simulationResponse ||
+            (request.parameters?.responseFormat === "json"
+              ? JSON.stringify({
+                  status: "ok",
+                  code: 200,
+                  model: body.model,
+                  imageCount: request.images?.length ?? 0,
+                })
+              : `[Groq Simulated Response] Executed prompt: "${request.prompt.slice(0, 50)}"`);
+      const inputTokens = Math.ceil(request.prompt.length / 4) + (request.images?.length ?? 0) * 256;
       const outputTokens = Math.ceil(outputText.length / 4);
       return {
         requestId: request.requestId,
@@ -57,10 +113,6 @@ export class GroqProviderAdapter implements ProviderAdapter {
       };
     }
 
-    let model = request.modelId || "qwen/qwen3.8-27b";
-    if (model.includes("llama-3.3") || model.includes("llama-3.1") || model.includes("70b") || model.includes("8b")) {
-      model = "qwen/qwen3.8-27b";
-    }
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 30000);
 
@@ -71,23 +123,15 @@ export class GroqProviderAdapter implements ProviderAdapter {
           "Content-Type": "application/json",
           Authorization: `Bearer ${secretApiKey}`,
         },
-        body: JSON.stringify({
-          model,
-          messages: [
-            ...(request.systemInstruction ? [{ role: "system", content: request.systemInstruction }] : []),
-            { role: "user", content: request.prompt },
-          ],
-          temperature: request.parameters?.temperature ?? 0.2,
-          max_tokens: request.parameters?.maxOutputTokens ?? 2048,
-          ...(request.parameters?.responseFormat === "json" && !model.includes("allam") ? { response_format: { type: "json_object" } } : {}),
-        }),
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
 
       const latencyMs = Date.now() - startTime;
       if (!response.ok) {
         const errorBody = await response.text().catch(() => "");
-        const retryAfterHeader = response.headers.get("retry-after") || response.headers.get("x-ratelimit-reset-requests");
+        const retryAfterHeader =
+          response.headers.get("retry-after") || response.headers.get("x-ratelimit-reset-requests");
         const retryAfterMs = retryAfterHeader ? Math.max(1000, parseFloat(retryAfterHeader) * 1000) : undefined;
         throw { status: response.status, statusText: response.statusText, body: errorBody, retryAfterMs };
       }
@@ -105,6 +149,93 @@ export class GroqProviderAdapter implements ProviderAdapter {
         usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
         latencyMs,
         finishReason: choice?.finish_reason === "stop" ? "stop" : "unknown",
+      };
+    } catch (err: any) {
+      throw this.normalizeError(err);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  public async executeStream(
+    request: UnifiedRequest,
+    secretApiKey: string | undefined,
+    onChunk: (deltaText: string) => void
+  ): Promise<UnifiedResponse> {
+    if (!secretApiKey || secretApiKey === "simulated-test-key" || secretApiKey.startsWith("simulated-")) {
+      const res = await this.execute(request, secretApiKey);
+      for (const part of res.outputText.split(/(\s+)/)) {
+        if (part) onChunk(part);
+      }
+      return res;
+    }
+
+    const startTime = Date.now();
+    const { body } = this.buildRequestBody(request, true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 30000);
+
+    try {
+      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${secretApiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        const errorBody = await response.text().catch(() => "");
+        throw { status: response.status, statusText: response.statusText, body: errorBody };
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let fullText = "";
+      let inputTokens = 0;
+      let outputTokens = 0;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(dataStr);
+            const delta = parsed?.choices?.[0]?.delta?.content;
+            if (typeof delta === "string" && delta.length > 0) {
+              fullText += delta;
+              onChunk(delta);
+            }
+            const usage = parsed?.x_groq?.usage || parsed?.usage;
+            if (usage) {
+              inputTokens = usage.prompt_tokens ?? inputTokens;
+              outputTokens = usage.completion_tokens ?? outputTokens;
+            }
+          } catch {
+            // Ignore malformed SSE lines
+          }
+        }
+      }
+
+      const estIn = inputTokens || Math.ceil(request.prompt.length / 4);
+      const estOut = outputTokens || Math.ceil(fullText.length / 4);
+      return {
+        requestId: request.requestId,
+        outputText: fullText,
+        usage: { inputTokens: estIn, outputTokens: estOut, totalTokens: estIn + estOut },
+        latencyMs: Date.now() - startTime,
+        finishReason: "stop",
       };
     } catch (err: any) {
       throw this.normalizeError(err);
@@ -139,7 +270,7 @@ export class GroqProviderAdapter implements ProviderAdapter {
       };
     }
     if (status === 404 || /model_not_found/i.test(body)) {
-      return { code: ProviderErrorCode.MODEL_NOT_FOUND, message: "Groq model not found", retryable: false, migrationRecommended: false, providerCode: "MODEL_NOT_FOUND" };
+      return { code: ProviderErrorCode.MODEL_NOT_FOUND, message: "Groq model not found", retryable: false, migrationRecommended: true, providerCode: "MODEL_NOT_FOUND" };
     }
     if (status === 503) {
       return { code: ProviderErrorCode.SERVICE_UNAVAILABLE, message: "Groq service temporarily unavailable", retryable: true, migrationRecommended: true, providerCode: "SERVICE_UNAVAILABLE" };
@@ -151,6 +282,11 @@ export class GroqProviderAdapter implements ProviderAdapter {
   }
 
   private createError(code: ProviderErrorCode): NormalizedProviderError {
-    return { code, message: `Groq simulated fault: ${code}`, retryable: code === ProviderErrorCode.RATE_LIMIT || code === ProviderErrorCode.TIMEOUT, migrationRecommended: true };
+    return {
+      code,
+      message: `Groq simulated fault: ${code}`,
+      retryable: code === ProviderErrorCode.RATE_LIMIT || code === ProviderErrorCode.TIMEOUT,
+      migrationRecommended: true,
+    };
   }
 }

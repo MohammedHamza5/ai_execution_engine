@@ -1,11 +1,12 @@
 import { StructuredToolCall } from "../../domain/copilot/types.js";
+import type { MessageContentPart } from "../../adapters/types.js";
 import type { ModelIntelligenceReport } from "./modelIntelligenceService.js";
 
 export type Role = "system" | "user" | "assistant";
 
 export interface ChatMessage {
   role: Role;
-  content: string;
+  content: string | MessageContentPart[];
 }
 
 export interface ResponseFormat {
@@ -24,12 +25,16 @@ export interface ChatCompletionRequest {
   stream?: boolean;
   temperature?: number;
   max_tokens?: number;
+  thinking_budget?: number;
   response_format?: ResponseFormat;
 }
 
 export interface ChatCompletionChoice {
   index: number;
-  message: ChatMessage;
+  message: {
+    role: Role;
+    content: string;
+  };
   finish_reason: "stop" | "length" | "tool_calls" | null;
   tool_calls?: StructuredToolCall[];
 }
@@ -63,6 +68,7 @@ export interface ProviderCandidate {
   model: string;
   apiKey: string;
   accountId?: string;
+  preserveModel?: boolean;
 }
 
 export interface ModelDescriptor {
