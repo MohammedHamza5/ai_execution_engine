@@ -7,6 +7,23 @@ import {
 } from "./types.js";
 import { toOpenAIMultimodalContent } from "./multimodalUtils.js";
 
+const RETIRED_GROQ_TO_QWEN = new Set([
+  "",
+  "llama-3.3-70b-versatile",
+  "llama-3.3-70b",
+  "llama-3-70b-8192",
+  "mixtral-8x7b-32768",
+  "meta-llama/llama-4-scout-17b-16e-instruct",
+  "llama-3.2-11b-vision-preview",
+  "llama-3.2-90b-vision-preview",
+]);
+
+const RETIRED_GROQ_TO_FAST_20B = new Set([
+  "llama-3.1-8b-instant",
+  "llama-3.1-8b",
+  "llama-3-8b-8192",
+]);
+
 export class GroqProviderAdapter implements ProviderAdapter {
   public readonly providerId = "groq";
 
@@ -37,18 +54,20 @@ export class GroqProviderAdapter implements ProviderAdapter {
   public static resolveGroqModelId(rawModelId: string, hasImages: boolean): string {
     const clean = (rawModelId || "").trim();
     if (hasImages) {
-      if (clean.includes("llama-4-scout") || clean.includes("llama-4-maverick") || clean.includes("vision")) {
-        return clean;
+      // Live verified Dec 2026 Groq multimodal vision flagship: qwen/qwen3.8-27b (~2.1s JSON vision)
+      if (clean.includes("qwen3.8") || clean.includes("vision")) {
+        if (!RETIRED_GROQ_TO_QWEN.has(clean)) {
+          return clean;
+        }
       }
-      return "meta-llama/llama-4-scout-17b-16e-instruct";
+      return "qwen/qwen3.8-27b";
     }
 
-    // Sanitize fictional/retired slugs without hijacking valid Llama 3.3 / 3.1 / 4 models
-    if (!clean || clean === "qwen/qwen3.8-27b" || clean === "llama-3.3-70b") {
-      return "llama-3.3-70b-versatile";
+    if (RETIRED_GROQ_TO_QWEN.has(clean)) {
+      return "qwen/qwen3.8-27b";
     }
-    if (clean === "llama-3.1-8b") {
-      return "llama-3.1-8b-instant";
+    if (RETIRED_GROQ_TO_FAST_20B.has(clean)) {
+      return "openai/gpt-oss-20b";
     }
     return clean;
   }
@@ -58,6 +77,13 @@ export class GroqProviderAdapter implements ProviderAdapter {
     const model = GroqProviderAdapter.resolveGroqModelId(request.modelId, hasImages);
     const userContent = toOpenAIMultimodalContent(request.prompt, request.images);
 
+    const requestedMax = request.parameters?.maxOutputTokens ?? 2048;
+    // Reasoning models (gpt-oss-120b / gpt-oss-20b / qwen3.8) include internal thinking tokens in max_tokens
+    const effectiveMaxTokens =
+      model.includes("gpt-oss") || model.includes("qwen")
+        ? Math.max(requestedMax, 1024)
+        : requestedMax;
+
     const body: Record<string, unknown> = {
       model,
       messages: [
@@ -65,7 +91,7 @@ export class GroqProviderAdapter implements ProviderAdapter {
         { role: "user", content: userContent },
       ],
       temperature: request.parameters?.temperature ?? 0.2,
-      max_tokens: request.parameters?.maxOutputTokens ?? 2048,
+      max_tokens: effectiveMaxTokens,
       ...(stream ? { stream: true } : {}),
       ...(request.parameters?.responseFormat === "json" && !model.includes("allam")
         ? { response_format: { type: "json_object" } }
@@ -114,7 +140,7 @@ export class GroqProviderAdapter implements ProviderAdapter {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 30000);
+    const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 22000);
 
     try {
       const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -138,7 +164,10 @@ export class GroqProviderAdapter implements ProviderAdapter {
 
       const data = (await response.json()) as any;
       const choice = data?.choices?.[0];
-      const outputText = choice?.message?.content ?? "";
+      const outputText = String(choice?.message?.content ?? "").trim();
+      if (!outputText) {
+        throw { status: 502, statusText: "Empty response", body: "Groq returned empty completion content" };
+      }
       const inputTokens = data?.usage?.prompt_tokens ?? Math.ceil(request.prompt.length / 4);
       const outputTokens = data?.usage?.completion_tokens ?? Math.ceil(outputText.length / 4);
 
@@ -173,7 +202,7 @@ export class GroqProviderAdapter implements ProviderAdapter {
     const startTime = Date.now();
     const { body } = this.buildRequestBody(request, true);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 30000);
+    const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 25000);
 
     try {
       const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {

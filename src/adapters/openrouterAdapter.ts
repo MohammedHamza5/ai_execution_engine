@@ -49,7 +49,7 @@ export class OpenRouterProviderAdapter implements ProviderAdapter {
       }
       return "openrouter/free";
     }
-    if (!clean || clean === "liquid/lfm-2.5-2.6b:free") {
+    if (!clean || clean === "liquid/lfm-2.5-2.6b:free" || clean === "deepseek/deepseek-r1:free") {
       return "openrouter/free";
     }
     return clean;

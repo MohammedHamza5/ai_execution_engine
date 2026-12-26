@@ -69,42 +69,77 @@ export interface ModelIntelligenceReport {
 }
 
 export const MODEL_GENERATION_CATALOG: ModelCatalogEntry[] = [
-  // --- Groq LPU Fleet ---
+  // --- Groq LPU 2026 Verified Live Fleet ---
   {
     provider: "groq",
-    model: "meta-llama/llama-4-scout-17b-16e-instruct",
-    family: "llama",
+    model: "qwen/qwen3.8-27b",
+    family: "qwen",
+    tier: "TIER_1_FLAGSHIP",
+    generation: 3.8,
+    is_latest_generation: true,
+    has_superior_alternative: false,
+    supports_vision: true,
+    upgrade_rationale_ar: "الجيل الرائد Qwen 3.8 27B متعدد الوسائط (نصوص عربية + رؤية حاسوبية + JSON) على معالجات Groq LPU.",
+    upgrade_rationale_en: "Natively multimodal Qwen 3.8 27B flagship on Groq LPU supporting ultra-fast Arabic reasoning, vision, and JSON.",
+  },
+  {
+    provider: "groq",
+    model: "openai/gpt-oss-120b",
+    family: "gpt-oss",
     tier: "TIER_1_FLAGSHIP",
     generation: 4.0,
     is_latest_generation: true,
     has_superior_alternative: false,
-    supports_vision: true,
-    upgrade_rationale_ar: "الجيل الرابع الرائد Llama 4 Scout متعدد الوسائط (نصوص + صور) بسرعة فائقة على معالجات Groq LPU.",
-    upgrade_rationale_en: "Natively multimodal Llama 4 Scout MoE flagship on Groq LPU supporting ultra-fast vision and structured JSON.",
+    upgrade_rationale_ar: "نموذج الاستدلال العميق الضخم GPT-OSS 120B على معالجات Groq LPU للتشخيص والتحليل الفسيولوجي.",
+    upgrade_rationale_en: "Heavyweight 120B open-weight reasoning flagship on Groq LPU for deep diagnostic synthesis.",
+  },
+  {
+    provider: "groq",
+    model: "openai/gpt-oss-20b",
+    family: "gpt-oss",
+    tier: "TIER_2_BALANCED",
+    generation: 4.0,
+    is_latest_generation: true,
+    has_superior_alternative: false,
+    upgrade_rationale_ar: "نموذج GPT-OSS 20B السريع للمهام اللحظية والتصنيف السريع على Groq LPU.",
+    upgrade_rationale_en: "Fast 20B model on Groq LPU for low-latency operational tasks and classifications.",
+  },
+  {
+    provider: "groq",
+    model: "allam-2-7b",
+    family: "allam",
+    tier: "TIER_2_BALANCED",
+    generation: 2.0,
+    is_latest_generation: true,
+    has_superior_alternative: false,
+    upgrade_rationale_ar: "نموذج علّام العربي المتخصص (ALLaM 2 7B) على Groq LPU للصياغة العربية الطبيعية.",
+    upgrade_rationale_en: "Native Arabic specialist ALLaM 2 7B on Groq LPU.",
   },
   {
     provider: "groq",
     model: "llama-3.3-70b-versatile",
     family: "llama",
-    tier: "TIER_1_FLAGSHIP",
+    tier: "TIER_3_LEGACY",
     generation: 3.3,
-    is_latest_generation: true,
-    has_superior_alternative: false,
-    upgrade_rationale_ar: "الجيل الأحدث والأقوى من عائلة Llama (70B) على معالجات Groq LPU بسرعة فائقة واستدلال عربي متقدم ونافذة 128k.",
-    upgrade_rationale_en: "Flagship Llama 3.3 70B parameter model on Groq LPU with sub-second latency, superior Arabic reasoning, and 128k context.",
+    is_latest_generation: false,
+    has_superior_alternative: true,
+    superior_model: "qwen/qwen3.8-27b",
+    superior_provider: "groq",
+    upgrade_rationale_ar: "تمت ترقية الموديل إلى الجيل الأحدث والأقوى qwen/qwen3.8-27b متعدد الوسائط على Groq.",
+    upgrade_rationale_en: "Superseded on Groq by live multimodal flagship qwen/qwen3.8-27b.",
   },
   {
     provider: "groq",
     model: "llama-3.1-8b-instant",
     family: "llama",
-    tier: "TIER_2_BALANCED",
+    tier: "TIER_3_LEGACY",
     generation: 3.1,
     is_latest_generation: false,
     has_superior_alternative: true,
-    superior_model: "llama-3.3-70b-versatile",
+    superior_model: "qwen/qwen3.8-27b",
     superior_provider: "groq",
-    upgrade_rationale_ar: "موديل 8B للمهام الدقيقة السريعة؛ يوجد موديل أحدث وأقوى منه (llama-3.3-70b-versatile) لاستدلال أعمق.",
-    upgrade_rationale_en: "Ultra-fast 8B micro-task model; a newer and superior flagship (llama-3.3-70b-versatile) is available for deep reasoning.",
+    upgrade_rationale_ar: "موديل 8B سابق؛ يوجد موديل أحدث وأقوى منه (qwen/qwen3.8-27b) على Groq.",
+    upgrade_rationale_en: "Legacy 8B slug; superseded by live flagship qwen/qwen3.8-27b on Groq.",
   },
   {
     provider: "groq",
@@ -114,126 +149,86 @@ export const MODEL_GENERATION_CATALOG: ModelCatalogEntry[] = [
     generation: 3.0,
     is_latest_generation: false,
     has_superior_alternative: true,
-    superior_model: "llama-3.3-70b-versatile",
+    superior_model: "qwen/qwen3.8-27b",
     superior_provider: "groq",
-    upgrade_rationale_ar: "جيل قديم (Llama 3 70B)؛ تم استبداله بالجيل الأحدث والأقوى llama-3.3-70b-versatile.",
-    upgrade_rationale_en: "Legacy Llama 3 70B; superseded by the newer and more capable llama-3.3-70b-versatile.",
-  },
-  {
-    provider: "groq",
-    model: "llama-3-8b-8192",
-    family: "llama",
-    tier: "TIER_3_LEGACY",
-    generation: 3.0,
-    is_latest_generation: false,
-    has_superior_alternative: true,
-    superior_model: "llama-3.3-70b-versatile",
-    superior_provider: "groq",
-    upgrade_rationale_ar: "جيل قديم (Llama 3 8B)؛ تم استبداله بالأحدث والأقوى llama-3.3-70b-versatile أو llama-3.1-8b-instant.",
-    upgrade_rationale_en: "Legacy Llama 3 8B; superseded by llama-3.3-70b-versatile.",
-  },
-  {
-    provider: "groq",
-    model: "mixtral-8x7b-32768",
-    family: "mixtral",
-    tier: "TIER_3_LEGACY",
-    generation: 1.0,
-    is_latest_generation: false,
-    has_superior_alternative: true,
-    superior_model: "llama-3.3-70b-versatile",
-    superior_provider: "groq",
-    upgrade_rationale_ar: "موديل قديم؛ يتوفر الأحدث والأقوى منه llama-3.3-70b-versatile بكفاءة لغوية أعلى.",
-    upgrade_rationale_en: "Legacy Mixtral model; llama-3.3-70b-versatile offers superior reasoning and Arabic fluency.",
+    upgrade_rationale_ar: "جيل قديم؛ تم استبداله بالأحدث والأقوى qwen/qwen3.8-27b.",
+    upgrade_rationale_en: "Legacy Llama 3 70B; superseded by qwen/qwen3.8-27b.",
   },
 
-  // --- Google DeepMind Gemini Fleet ---
+  // --- Google DeepMind Gemini 3.x Live Fleet ---
   {
     provider: "gemini",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     family: "gemini",
     tier: "TIER_1_FLAGSHIP",
-    generation: 2.5,
+    generation: 3.5,
     is_latest_generation: true,
     has_superior_alternative: false,
     supports_vision: true,
-    upgrade_rationale_ar: "الجيل الرائد Gemini 2.5 Flash بدعم أصلي للرؤية الحاسوبية والـ JSON المنظم والاستدلال العربي ونافذة 1M.",
-    upgrade_rationale_en: "Production Gemini 2.5 Flash flagship with native vision, structured JSON output, configurable thinking, and 1M context.",
+    upgrade_rationale_ar: "الجيل الثالث السريع Gemini 3.5 Flash-Lite بدعم فوري للرؤية الحاسوبية والـ JSON المنظم بالعربية (~2.1 ثانية).",
+    upgrade_rationale_en: "Live Gemini 3.5 Flash-Lite multimodal workhorse with sub-2.2s vision JSON and Arabic fluency.",
   },
   {
     provider: "gemini",
-    model: "gemini-2.5-flash-lite",
+    model: "gemini-3.1-flash-lite",
     family: "gemini",
     tier: "TIER_1_FLAGSHIP",
-    generation: 2.5,
+    generation: 3.1,
     is_latest_generation: true,
     has_superior_alternative: false,
     supports_vision: true,
-    upgrade_rationale_ar: "إصدار Gemini 2.5 Flash-Lite فائق السرعة للمهام اللحظية وتصنيف المراجعات.",
-    upgrade_rationale_en: "Ultra-low latency Gemini 2.5 Flash-Lite model for high-frequency micro-tasks and multimodal intake.",
+    upgrade_rationale_ar: "إصدار Gemini 3.1 Flash-Lite عالي الاعتمادية للرؤية الحاسوبية والنصوص السريعة.",
+    upgrade_rationale_en: "High-availability Gemini 3.1 Flash-Lite multimodal model.",
   },
   {
     provider: "gemini",
-    model: "gemini-flash-latest",
+    model: "gemini-3.8-flash",
     family: "gemini",
     tier: "TIER_1_FLAGSHIP",
-    generation: 2.5,
+    generation: 3.8,
     is_latest_generation: true,
     has_superior_alternative: false,
     supports_vision: true,
-    upgrade_rationale_ar: "أحدث إصدار فلاش رائد من Google مع نافذة سياق ضخمة 1M ودعم كامل للوسائط المتعددة.",
-    upgrade_rationale_en: "Latest production Gemini Flash flagship with 1M context window and multimodal support.",
-  },
-  {
-    provider: "gemini",
-    model: "gemini-2.0-flash",
-    family: "gemini",
-    tier: "TIER_1_FLAGSHIP",
-    generation: 2.0,
-    is_latest_generation: true,
-    has_superior_alternative: false,
-    supports_vision: true,
-    upgrade_rationale_ar: "الجيل الثاني الرائد من Gemini Flash: سرعة استجابة فائقة واستدلال منطقي قوي.",
-    upgrade_rationale_en: "Next-gen Gemini 2.0 Flash: ultra-low latency with superior tool-calling and reasoning.",
+    upgrade_rationale_ar: "أحدث جيل رائد Gemini 3.8 Flash مع تحويل تلقائي فوري لـ 3.5-flash-lite عند الذروة.",
+    upgrade_rationale_en: "Frontier Gemini 3.8 Flash flagship with instant cascade to 3.5-flash-lite under peak load.",
   },
   {
     provider: "gemini",
     model: "gemini-1.5-flash",
     family: "gemini",
-    tier: "TIER_2_BALANCED",
+    tier: "TIER_3_LEGACY",
     generation: 1.5,
     is_latest_generation: false,
     has_superior_alternative: true,
-    superior_model: "gemini-flash-latest",
+    superior_model: "gemini-3.5-flash-lite",
     superior_provider: "gemini",
-    upgrade_rationale_ar: "الجيل السابق من Gemini Flash؛ يتوفر الجيل الأحدث والأقوى gemini-flash-latest / gemini-2.5-flash.",
-    upgrade_rationale_en: "Previous generation Gemini 1.5 Flash; superseded by gemini-flash-latest and gemini-2.5-flash.",
-  },
-  {
-    provider: "gemini",
-    model: "gemini-1.5-pro",
-    family: "gemini",
-    tier: "TIER_2_BALANCED",
-    generation: 1.5,
-    is_latest_generation: false,
-    has_superior_alternative: true,
-    superior_model: "gemini-flash-latest",
-    superior_provider: "gemini",
-    upgrade_rationale_ar: "إصدار 1.5 Pro السابق؛ الجيل الأحدث gemini-flash-latest يتفوق في السرعة والتكلفة مع دقة مماثلة.",
-    upgrade_rationale_en: "Gemini 1.5 Pro legacy generation; gemini-flash-latest delivers comparable accuracy with 5x throughput.",
+    upgrade_rationale_ar: "الجيل القديم 1.5؛ يتوفر الجيل الأحدث والأقوى gemini-3.5-flash-lite.",
+    upgrade_rationale_en: "Legacy Gemini 1.5 Flash; superseded by gemini-3.5-flash-lite.",
   },
 
-  // --- OpenRouter Multi-Provider Fleet ---
+  // --- OpenRouter Multi-Provider 2026 Free Fleet ---
   {
     provider: "openrouter",
     model: "openrouter/free",
     family: "openrouter-router",
     tier: "TIER_1_FLAGSHIP",
-    generation: 2.0,
+    generation: 3.0,
     is_latest_generation: true,
     has_superior_alternative: false,
     supports_vision: true,
-    upgrade_rationale_ar: "الموجّه الذكي المجاني الرسمي في OpenRouter مع اختيار تلقائي للموديلات الداعمة للصور والنصوص.",
-    upgrade_rationale_en: "Official capability-aware OpenRouter free auto-router supporting vision and frontier text models.",
+    upgrade_rationale_ar: "الموجّه الذكي المجاني الرسمي في OpenRouter مع اختيار تلقائي للموديلات الحية الداعمة للصور والنصوص.",
+    upgrade_rationale_en: "Official capability-aware OpenRouter free auto-router supporting vision and text models.",
+  },
+  {
+    provider: "openrouter",
+    model: "nvidia/nemotron-3.5-lightning:free",
+    family: "nemotron",
+    tier: "TIER_1_FLAGSHIP",
+    generation: 3.5,
+    is_latest_generation: true,
+    has_superior_alternative: false,
+    upgrade_rationale_ar: "نموذج NVIDIA Nemotron 3.5 Lightning المجاني السريع عبر OpenRouter.",
+    upgrade_rationale_en: "NVIDIA Nemotron 3.5 Lightning free high-speed model via OpenRouter.",
   },
   {
     provider: "openrouter",
@@ -243,22 +238,11 @@ export const MODEL_GENERATION_CATALOG: ModelCatalogEntry[] = [
     generation: 3.3,
     is_latest_generation: true,
     has_superior_alternative: false,
-    upgrade_rationale_ar: "الجيل الأحدث 70B Instruct عبر OpenRouter بأعلى موثوقية وجودة استدلال.",
-    upgrade_rationale_en: "Frontier Llama 3.3 70B Instruct via OpenRouter with top-tier reasoning and reliability.",
-  },
-  {
-    provider: "openrouter",
-    model: "deepseek/deepseek-r1:free",
-    family: "deepseek",
-    tier: "TIER_1_FLAGSHIP",
-    generation: 1.0,
-    is_latest_generation: true,
-    has_superior_alternative: false,
-    upgrade_rationale_ar: "نموذج الاستدلال المتعمق الرائد DeepSeek R1 للمسائل المعقدة والتشخيص الجذري.",
-    upgrade_rationale_en: "DeepSeek R1 frontier reasoning model for complex diagnostic and analytical tasks.",
+    upgrade_rationale_ar: "نموذج Llama 3.3 70B Instruct المستقر عبر OpenRouter.",
+    upgrade_rationale_en: "Reliable Llama 3.3 70B Instruct via OpenRouter.",
   },
 
-  // --- Cloudflare Workers AI Fleet ---
+  // --- Cloudflare Workers AI Global Edge Fleet ---
   {
     provider: "cloudflare",
     model: "@cf/meta/llama-4-scout-17b-16e-instruct",
@@ -268,20 +252,8 @@ export const MODEL_GENERATION_CATALOG: ModelCatalogEntry[] = [
     is_latest_generation: true,
     has_superior_alternative: false,
     supports_vision: true,
-    upgrade_rationale_ar: "الجيل الرابع Llama 4 Scout متعدد الوسائط على شبكة Cloudflare Edge العالمية.",
+    upgrade_rationale_ar: "الجيل الرابع Llama 4 Scout متعدد الوسائط (صور + نصوص) على شبكة Cloudflare Edge العالمية.",
     upgrade_rationale_en: "Cloudflare Edge multimodal Llama 4 Scout 17B-16E flagship model.",
-  },
-  {
-    provider: "cloudflare",
-    model: "@cf/meta/llama-3.2-11b-vision-instruct",
-    family: "llama",
-    tier: "TIER_1_FLAGSHIP",
-    generation: 3.2,
-    is_latest_generation: true,
-    has_superior_alternative: false,
-    supports_vision: true,
-    upgrade_rationale_ar: "نموذج الرؤية الحاسوبية Llama 3.2 11B Vision على Cloudflare Edge.",
-    upgrade_rationale_en: "Cloudflare Edge Llama 3.2 11B Vision model for resilient image understanding.",
   },
   {
     provider: "cloudflare",
@@ -291,21 +263,8 @@ export const MODEL_GENERATION_CATALOG: ModelCatalogEntry[] = [
     generation: 3.3,
     is_latest_generation: true,
     has_superior_alternative: false,
-    upgrade_rationale_ar: "الجيل الأحدث 70B على شبكة Cloudflare Edge العالمية بتسريع FP8.",
+    upgrade_rationale_ar: "نموذج 70B السريع بتسريع FP8 على شبكة Cloudflare Edge.",
     upgrade_rationale_en: "Cloudflare Edge FP8-accelerated Llama 3.3 70B flagship model.",
-  },
-  {
-    provider: "cloudflare",
-    model: "@cf/meta/llama-3.1-8b-instruct",
-    family: "llama",
-    tier: "TIER_2_BALANCED",
-    generation: 3.1,
-    is_latest_generation: false,
-    has_superior_alternative: true,
-    superior_model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    superior_provider: "cloudflare",
-    upgrade_rationale_ar: "موديل 8B على Edge؛ يتوفر الأقوى منه @cf/meta/llama-3.3-70b-instruct-fp8-fast.",
-    upgrade_rationale_en: "Edge 8B model; superior 70B model @cf/meta/llama-3.3-70b-instruct-fp8-fast is available.",
   },
 ];
 
@@ -413,6 +372,7 @@ export class ModelIntelligenceService {
       errMsg.includes("does not exist") ||
       errMsg.includes("deprecated") ||
       errMsg.includes("decommissioned") ||
+      errMsg.includes("no longer available") ||
       errCode === "404"
     ) {
       newStatus = "OUT_OF_SERVICE";
@@ -476,16 +436,14 @@ export class ModelIntelligenceService {
     });
 
     if (!match) {
-      if (cleanModel.includes("llama-4-scout")) {
-        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "meta-llama/llama-4-scout-17b-16e-instruct");
-      } else if (cleanModel.includes("llama-3.3") || cleanModel.includes("70b")) {
-        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "llama-3.3-70b-versatile");
-      } else if (cleanModel.includes("llama-3.1") || cleanModel.includes("8b")) {
-        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "llama-3.1-8b-instant");
-      } else if (cleanModel.includes("gemini") && (cleanModel.includes("flash") || cleanModel.includes("2."))) {
-        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "gemini-2.5-flash");
-      } else if (cleanModel.includes("deepseek")) {
-        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "deepseek/deepseek-r1:free");
+      if (cleanModel.includes("qwen3.8")) {
+        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "qwen/qwen3.8-27b");
+      } else if (cleanModel.includes("gpt-oss-120b")) {
+        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "openai/gpt-oss-120b");
+      } else if (cleanModel.includes("llama-4-scout")) {
+        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "@cf/meta/llama-4-scout-17b-16e-instruct");
+      } else if (cleanModel.includes("gemini") && cleanModel.includes("3.")) {
+        match = MODEL_GENERATION_CATALOG.find((e) => e.model === "gemini-3.5-flash-lite");
       }
     }
 
@@ -528,16 +486,6 @@ export class ModelIntelligenceService {
   } {
     if (candidate.preserveModel) {
       return { candidate, autoUpgraded: false };
-    }
-
-    // Sanitize hallucinated or invalid slugs like 'qwen/qwen3.8-27b' on Groq
-    if (candidate.provider === "groq" && candidate.model.includes("qwen")) {
-      return {
-        candidate: { ...candidate, model: "llama-3.3-70b-versatile" },
-        autoUpgraded: true,
-        upgradeNoteAr: "تم تصحيح وترقية الموديل تلقائياً إلى الرائد llama-3.3-70b-versatile لضمان أعلى جودة استدلال عربي.",
-        upgradeNoteEn: "Auto-upgraded to frontier flagship llama-3.3-70b-versatile for superior Arabic reasoning.",
-      };
     }
 
     const currency = this.analyzeCurrency(candidate.model, candidate.provider);

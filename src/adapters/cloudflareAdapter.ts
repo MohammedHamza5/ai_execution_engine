@@ -34,10 +34,7 @@ export class CloudflareProviderAdapter implements ProviderAdapter {
 
   public static resolveCloudflareModel(rawModelId: string, hasImages: boolean): string {
     const clean = (rawModelId || "").trim();
-    if (hasImages) {
-      if (clean.includes("vision") || clean.includes("llama-4-scout")) {
-        return clean;
-      }
+    if (hasImages || clean.includes("3.2-11b-vision")) {
       return "@cf/meta/llama-4-scout-17b-16e-instruct";
     }
     return clean || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";

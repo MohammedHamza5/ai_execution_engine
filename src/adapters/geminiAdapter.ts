@@ -8,6 +8,16 @@ import {
 } from "./types.js";
 import { GeminiErrorNormalizer } from "./geminiErrorNormalizer.js";
 
+const RETIRED_GEMINI_SLUGS = new Set([
+  "",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-pro",
+  "gemini-2.0-flash",
+  "gemini-1.5-flash",
+  "gemini-1.5-pro",
+]);
+
 export class GeminiProviderAdapter implements ProviderAdapter {
   public readonly providerId = "gemini";
 
@@ -46,15 +56,12 @@ export class GeminiProviderAdapter implements ProviderAdapter {
 
   public static resolveGeminiModelId(rawModelId: string): string {
     const stripped = rawModelId.includes("/") ? rawModelId.split("/").pop()! : rawModelId;
-    const clean = (stripped || "gemini-2.5-flash").trim().toLowerCase();
+    const clean = (stripped || "gemini-3.5-flash-lite").trim().toLowerCase();
 
-    if (clean === "gemini-3.8-flash" || clean === "gemini-1.5-flash" || clean === "gemini-1.5-pro") {
-      return "gemini-2.5-flash";
+    if (RETIRED_GEMINI_SLUGS.has(clean)) {
+      return "gemini-3.5-flash-lite";
     }
-    if (clean === "gemini-2.5-flash" || clean === "gemini-2.5-flash-lite" || clean === "gemini-2.0-flash" || clean === "gemini-flash-latest") {
-      return clean;
-    }
-    return clean || "gemini-2.5-flash";
+    return clean;
   }
 
   private async buildGeminiParts(
@@ -97,7 +104,8 @@ export class GeminiProviderAdapter implements ProviderAdapter {
   private buildRequestBody(
     request: UnifiedRequest,
     model: string,
-    parts: Array<Record<string, unknown>>
+    parts: Array<Record<string, unknown>>,
+    includeThinkingConfig = true
   ): Record<string, unknown> {
     const generationConfig: Record<string, unknown> = {
       temperature: request.parameters?.temperature ?? 0.2,
@@ -107,9 +115,12 @@ export class GeminiProviderAdapter implements ProviderAdapter {
         : {}),
     };
 
+    // Only attach thinkingConfig on non-lite models that support configurable thinkingBudget
     if (
+      includeThinkingConfig &&
       request.parameters?.thinkingBudget !== undefined &&
-      (model.includes("2.5") || model === "gemini-flash-latest")
+      !model.includes("lite") &&
+      !model.includes("gemma")
     ) {
       generationConfig.thinkingConfig = {
         thinkingBudget: request.parameters.thinkingBudget,
@@ -129,6 +140,14 @@ export class GeminiProviderAdapter implements ProviderAdapter {
 
     this.lastCapturedPayload = body;
     return body;
+  }
+
+  private static buildFallbackChain(primaryModel: string): string[] {
+    const chain = [primaryModel];
+    for (const fallback of ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
+      if (!chain.includes(fallback)) chain.push(fallback);
+    }
+    return chain;
   }
 
   public async execute(request: UnifiedRequest, secretApiKey?: string): Promise<UnifiedResponse> {
@@ -180,74 +199,101 @@ export class GeminiProviderAdapter implements ProviderAdapter {
       };
     }
 
-    const modelsToTry =
-      primaryModel === "gemini-flash-latest"
-        ? ["gemini-flash-latest", "gemini-2.0-flash"]
-        : [primaryModel, "gemini-flash-latest"];
-
-    const controller = new AbortController();
-    const timeoutMs = request.timeoutMs || 30000;
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const modelsToTry = GeminiProviderAdapter.buildFallbackChain(primaryModel);
+    const totalTimeoutMs = request.timeoutMs || 24000;
+    const outerController = new AbortController();
+    const outerTimer = setTimeout(() => outerController.abort(), totalTimeoutMs);
 
     try {
-      const parts = await this.buildGeminiParts(request.prompt, request.images, controller.signal);
+      const parts = await this.buildGeminiParts(request.prompt, request.images, outerController.signal);
       let lastErr: unknown = null;
 
-      for (const model of modelsToTry) {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(secretApiKey)}`;
-        const body = this.buildRequestBody(request, model, parts);
+      for (let i = 0; i < modelsToTry.length; i++) {
+        const model = modelsToTry[i];
+        const isLast = i === modelsToTry.length - 1;
+        const perModelTimeout = isLast ? Math.max(8000, totalTimeoutMs - (Date.now() - startTime)) : 9000;
+        const attemptCtrl = new AbortController();
+        const onOuterAbort = () => attemptCtrl.abort();
+        outerController.signal.addEventListener("abort", onOuterAbort, { once: true });
+        const attemptTimer = setTimeout(() => attemptCtrl.abort(), perModelTimeout);
 
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(secretApiKey)}`;
+          let body = this.buildRequestBody(request, model, parts, true);
 
-        const latencyMs = Date.now() - startTime;
+          let response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: attemptCtrl.signal,
+          });
 
-        if (!response.ok) {
-          const errorBody = await response.text().catch(() => "");
-          lastErr = { status: response.status, statusText: response.statusText, body: errorBody };
-          if (response.status === 404 && model !== modelsToTry[modelsToTry.length - 1]) {
+          // If model rejected thinkingConfig with 400, retry immediately without thinkingConfig
+          if (response.status === 400 && (body.generationConfig as any)?.thinkingConfig) {
+            body = this.buildRequestBody(request, model, parts, false);
+            response = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+              signal: attemptCtrl.signal,
+            });
+          }
+
+          const latencyMs = Date.now() - startTime;
+
+          if (!response.ok) {
+            const errorBody = await response.text().catch(() => "");
+            lastErr = { status: response.status, statusText: response.statusText, body: errorBody };
+            // Automatically cascade to fast-lite siblings on 404 (retired) or 503/429 (demand spike)
+            if (!isLast && (response.status === 404 || response.status === 503 || response.status === 429)) {
+              continue;
+            }
+            throw lastErr;
+          }
+
+          const data = (await response.json()) as any;
+          const candidate = data?.candidates?.[0];
+          const outParts = candidate?.content?.parts || [];
+          const outputText = outParts
+            .filter((p: any) => !p.thought)
+            .map((p: any) => p.text || "")
+            .join("")
+            .trim();
+
+          const imageTokens = (request.images?.length ?? 0) * 258;
+          const inputTokens =
+            data?.usageMetadata?.promptTokenCount ?? Math.ceil(request.prompt.length / 4) + imageTokens;
+          const outputTokens =
+            data?.usageMetadata?.candidatesTokenCount ?? Math.ceil(outputText.length / 4);
+
+          return {
+            requestId: request.requestId,
+            outputText,
+            rawResponse: data,
+            usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
+            latencyMs,
+            finishReason:
+              candidate?.finishReason === "STOP"
+                ? "stop"
+                : candidate?.finishReason?.toLowerCase() || "unknown",
+          };
+        } catch (attemptErr: any) {
+          lastErr = attemptErr;
+          if (!isLast && !outerController.signal.aborted) {
             continue;
           }
-          throw lastErr;
+          throw attemptErr;
+        } finally {
+          clearTimeout(attemptTimer);
+          outerController.signal.removeEventListener("abort", onOuterAbort);
         }
-
-        const data = (await response.json()) as any;
-        const candidate = data?.candidates?.[0];
-        const outParts = candidate?.content?.parts || [];
-        const outputText = outParts
-          .filter((p: any) => !p.thought)
-          .map((p: any) => p.text || "")
-          .join("")
-          .trim();
-
-        const imageTokens = (request.images?.length ?? 0) * 258;
-        const inputTokens =
-          data?.usageMetadata?.promptTokenCount ?? Math.ceil(request.prompt.length / 4) + imageTokens;
-        const outputTokens =
-          data?.usageMetadata?.candidatesTokenCount ?? Math.ceil(outputText.length / 4);
-
-        return {
-          requestId: request.requestId,
-          outputText,
-          rawResponse: data,
-          usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
-          latencyMs,
-          finishReason:
-            candidate?.finishReason === "STOP"
-              ? "stop"
-              : candidate?.finishReason?.toLowerCase() || "unknown",
-        };
       }
 
       throw lastErr || new Error("Gemini execution failed");
     } catch (err: any) {
       throw GeminiErrorNormalizer.normalize(err);
     } finally {
-      clearTimeout(timeoutId);
+      clearTimeout(outerTimer);
     }
   }
 
@@ -265,25 +311,40 @@ export class GeminiProviderAdapter implements ProviderAdapter {
     }
 
     const startTime = Date.now();
-    const model = GeminiProviderAdapter.resolveGeminiModelId(request.modelId);
+    const modelsToTry = GeminiProviderAdapter.buildFallbackChain(
+      GeminiProviderAdapter.resolveGeminiModelId(request.modelId)
+    );
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 35000);
+    const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs || 30000);
 
     try {
       const parts = await this.buildGeminiParts(request.prompt, request.images, controller.signal);
-      const body = this.buildRequestBody(request, model, parts);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(secretApiKey)}`;
+      let response: Response | null = null;
+      let lastErr: unknown = null;
 
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
+      for (let i = 0; i < modelsToTry.length; i++) {
+        const model = modelsToTry[i];
+        const body = this.buildRequestBody(request, model, parts, false);
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(secretApiKey)}`;
+        const r = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        if (r.ok && r.body) {
+          response = r;
+          break;
+        }
+        const errorBody = await r.text().catch(() => "");
+        lastErr = { status: r.status, statusText: r.statusText, body: errorBody };
+        if (r.status !== 404 && r.status !== 503 && r.status !== 429) {
+          break;
+        }
+      }
 
-      if (!response.ok || !response.body) {
-        const errorBody = await response.text().catch(() => "");
-        throw { status: response.status, statusText: response.statusText, body: errorBody };
+      if (!response || !response.body) {
+        throw lastErr || { status: 503, statusText: "Service Unavailable", body: "Gemini stream unavailable" };
       }
 
       const reader = response.body.getReader();

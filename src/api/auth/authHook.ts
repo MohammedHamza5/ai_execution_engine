@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { FastifyRequest, FastifyReply } from "fastify";
 import { apiKeyService, AuthContext } from "./apiKeyService.js";
+import { oidcJwtVerifier } from "./oidcJwtVerifier.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -27,10 +28,10 @@ export async function authPreHandler(request: FastifyRequest, reply: FastifyRepl
     return;
   }
 
-  // Extract key from X-API-Key or Authorization: Bearer
+  // Extract key or OIDC JWT from X-API-Key or Authorization: Bearer
   let rawKey: string | undefined;
   const xApiKey = request.headers["x-api-key"];
-  if (typeof xApiKey === "string") {
+  if (typeof xApiKey === "string" && xApiKey.trim().length > 0) {
     rawKey = xApiKey.trim();
   } else {
     const authHeader = request.headers.authorization;
@@ -39,8 +40,8 @@ export async function authPreHandler(request: FastifyRequest, reply: FastifyRepl
     }
   }
 
-  // If key is provided, validate strictly (constant-time master key compare + DB API key check)
   if (rawKey) {
+    // 1. Constant-time master key verification
     const masterKey = (process.env.MASTER_API_KEY || process.env.ENGINE_API_KEY || "").trim();
     if (masterKey && safeKeyEquals(rawKey, masterKey)) {
       request.authContext = {
@@ -51,11 +52,29 @@ export async function authPreHandler(request: FastifyRequest, reply: FastifyRepl
       return;
     }
 
+    // 2. Cryptographic OIDC / Supabase Auth ES256 JWT verification (for trusted gateway callers)
+    if (rawKey.startsWith("eyJ") && rawKey.split(".").length === 3) {
+      const claims = await oidcJwtVerifier.verifyJwt(rawKey);
+      if (claims) {
+        const headerTenant =
+          typeof request.headers["x-tenant-id"] === "string" && request.headers["x-tenant-id"].trim()
+            ? request.headers["x-tenant-id"].trim()
+            : claims.sub;
+        request.authContext = {
+          keyId: `oidc:${claims.sub}`,
+          tenantId: headerTenant,
+          scopes: ["*"],
+        };
+        return;
+      }
+    }
+
+    // 3. Database-backed aix_* API key verification
     const context = await apiKeyService.authenticateApiKey(rawKey);
     if (!context) {
       reply.status(401).send({
         error: "UNAUTHORIZED",
-        message: "Invalid, revoked, or expired API key",
+        message: "Invalid, revoked, or expired API key or OIDC token",
       });
       return;
     }
@@ -67,7 +86,7 @@ export async function authPreHandler(request: FastifyRequest, reply: FastifyRepl
   if (process.env.REQUIRE_API_KEY === "true" || process.env.NODE_ENV === "production") {
     reply.status(401).send({
       error: "MISSING_API_KEY",
-      message: "Authentication required. Provide an API key via X-API-Key or Authorization header",
+      message: "Authentication required. Provide an API key or verified OIDC Bearer token",
     });
     return;
   }

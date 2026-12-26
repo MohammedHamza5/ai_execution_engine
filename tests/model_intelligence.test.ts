@@ -22,11 +22,11 @@ describe("Model Intelligence Dual-Engine Tests (Check 1: Liveness + Check 2: Cur
 
   describe("Check 1: Model Liveness Watcher & Operability Guard", () => {
     it("should start with operational status for registered catalog models", () => {
-      const card = modelIntelligenceService.getLivenessCard("groq", "llama-3.3-70b-versatile");
+      const card = modelIntelligenceService.getLivenessCard("groq", "qwen/qwen3.8-27b");
       expect(card).toBeDefined();
       expect(card.status).toBe("OPERATIONAL");
       expect(card.is_alive).toBe(true);
-      expect(modelIntelligenceService.isModelHealthy("groq", "llama-3.3-70b-versatile")).toBe(true);
+      expect(modelIntelligenceService.isModelHealthy("groq", "qwen/qwen3.8-27b")).toBe(true);
     });
 
     it("should transition to OUT_OF_SERVICE upon permanent error (404 / deprecated)", () => {
@@ -38,63 +38,62 @@ describe("Model Intelligence Dual-Engine Tests (Check 1: Liveness + Check 2: Cur
       expect(card.status).toBe("OUT_OF_SERVICE");
       expect(card.is_alive).toBe(false);
       expect(card.lastFailureReason).toContain("does not exist");
-      // Must be immediately rejected by the healthy check
       expect(modelIntelligenceService.isModelHealthy("groq", "deprecated-model-xyz")).toBe(false);
     });
 
     it("should transition to COOLDOWN on rate limit (429)", () => {
-      modelIntelligenceService.recordFailure("groq", "llama-3.1-8b-instant", {
+      modelIntelligenceService.recordFailure("groq", "openai/gpt-oss-20b", {
         status: 429,
         message: "Rate limit reached: tokens per minute exceeded",
       });
 
-      const card = modelIntelligenceService.getLivenessCard("groq", "llama-3.1-8b-instant");
+      const card = modelIntelligenceService.getLivenessCard("groq", "openai/gpt-oss-20b");
       expect(card.status).toBe("COOLDOWN");
       expect(card.cooldownUntil).toBeGreaterThan(Date.now());
-      expect(modelIntelligenceService.isModelHealthy("groq", "llama-3.1-8b-instant")).toBe(false);
+      expect(modelIntelligenceService.isModelHealthy("groq", "openai/gpt-oss-20b")).toBe(false);
     });
 
     it("should recover to OPERATIONAL upon successful execution", () => {
-      modelIntelligenceService.recordSuccess("groq", "llama-3.1-8b-instant", 145);
+      modelIntelligenceService.recordSuccess("groq", "openai/gpt-oss-20b", 145);
 
-      const card = modelIntelligenceService.getLivenessCard("groq", "llama-3.1-8b-instant");
+      const card = modelIntelligenceService.getLivenessCard("groq", "openai/gpt-oss-20b");
       expect(card.status).toBe("OPERATIONAL");
       expect(card.is_alive).toBe(true);
       expect(card.consecutiveFailures).toBe(0);
       expect(card.latencyP95Ms).toBeDefined();
-      expect(modelIntelligenceService.isModelHealthy("groq", "llama-3.1-8b-instant")).toBe(true);
+      expect(modelIntelligenceService.isModelHealthy("groq", "openai/gpt-oss-20b")).toBe(true);
     });
   });
 
   describe("Check 2: Model Currency & Superiority Benchmark", () => {
-    it("should recognize flagship models as latest generation with no superior alternative", () => {
-      const groqFlagship = modelIntelligenceService.analyzeCurrency("llama-3.3-70b-versatile", "groq");
+    it("should recognize flagship 2026 models as latest generation with no superior alternative", () => {
+      const groqFlagship = modelIntelligenceService.analyzeCurrency("qwen/qwen3.8-27b", "groq");
       expect(groqFlagship.is_latest_generation).toBe(true);
       expect(groqFlagship.has_superior_alternative).toBe(false);
       expect(groqFlagship.tier).toBe("TIER_1_FLAGSHIP");
 
-      const geminiFlagship = modelIntelligenceService.analyzeCurrency("gemini-flash-latest", "gemini");
+      const geminiFlagship = modelIntelligenceService.analyzeCurrency("gemini-3.5-flash-lite", "gemini");
       expect(geminiFlagship.is_latest_generation).toBe(true);
       expect(geminiFlagship.has_superior_alternative).toBe(false);
     });
 
-    it("should detect superior alternative for older/smaller models", () => {
+    it("should detect superior alternative for older/retired models", () => {
       const llama8b = modelIntelligenceService.analyzeCurrency("llama-3.1-8b-instant", "groq");
       expect(llama8b.is_latest_generation).toBe(false);
       expect(llama8b.has_superior_alternative).toBe(true);
-      expect(llama8b.superior_model).toBe("llama-3.3-70b-versatile");
+      expect(llama8b.superior_model).toBe("qwen/qwen3.8-27b");
       expect(llama8b.upgrade_rationale_ar).toContain("أحدث وأقوى");
 
       const legacyLlama3 = modelIntelligenceService.analyzeCurrency("llama-3-70b-8192", "groq");
       expect(legacyLlama3.has_superior_alternative).toBe(true);
-      expect(legacyLlama3.superior_model).toBe("llama-3.3-70b-versatile");
+      expect(legacyLlama3.superior_model).toBe("qwen/qwen3.8-27b");
 
       const gemini15 = modelIntelligenceService.analyzeCurrency("gemini-1.5-flash", "gemini");
       expect(gemini15.has_superior_alternative).toBe(true);
-      expect(gemini15.superior_model).toBe("gemini-flash-latest");
+      expect(gemini15.superior_model).toBe("gemini-3.5-flash-lite");
     });
 
-    it("should auto-upgrade candidates to superior flagship", () => {
+    it("should auto-upgrade retired candidates to live 2026 flagship", () => {
       const candidate8b = {
         provider: "groq" as const,
         model: "llama-3.1-8b-instant",
@@ -102,23 +101,22 @@ describe("Model Intelligence Dual-Engine Tests (Check 1: Liveness + Check 2: Cur
       };
       const upgraded = modelIntelligenceService.resolveAutoUpgrade(candidate8b);
       expect(upgraded.autoUpgraded).toBe(true);
-      expect(upgraded.candidate.model).toBe("llama-3.3-70b-versatile");
+      expect(upgraded.candidate.model).toBe("qwen/qwen3.8-27b");
 
-      // Invalid slug sanitation
-      const invalidCandidate = {
+      const retired70b = {
         provider: "groq" as const,
-        model: "qwen/qwen3.8-27b",
+        model: "llama-3.3-70b-versatile",
         apiKey: "test-key",
       };
-      const fixed = modelIntelligenceService.resolveAutoUpgrade(invalidCandidate);
+      const fixed = modelIntelligenceService.resolveAutoUpgrade(retired70b);
       expect(fixed.autoUpgraded).toBe(true);
-      expect(fixed.candidate.model).toBe("llama-3.3-70b-versatile");
+      expect(fixed.candidate.model).toBe("qwen/qwen3.8-27b");
     });
 
     it("builds comprehensive telemetry report matching both checks", () => {
       const report = modelIntelligenceService.buildIntelligenceReport({
         modelRequested: "llama-3.1-8b",
-        candidate: { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
+        candidate: { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
         latencyMs: 180,
         autoUpgraded: true,
         upgradeNoteAr: "ترقية تلقائية",
@@ -128,7 +126,7 @@ describe("Model Intelligence Dual-Engine Tests (Check 1: Liveness + Check 2: Cur
       expect(report.liveness.status).toBe("OPERATIONAL");
       expect(report.liveness.latency_ms).toBe(180);
       expect(report.currency.model_requested).toBe("llama-3.1-8b");
-      expect(report.currency.model_dispatched).toBe("llama-3.3-70b-versatile");
+      expect(report.currency.model_dispatched).toBe("qwen/qwen3.8-27b");
       expect(report.currency.auto_upgraded).toBe(true);
       expect(report.currency.is_latest_generation).toBe(true);
     });
@@ -169,7 +167,7 @@ describe("Model Intelligence Dual-Engine Tests (Check 1: Liveness + Check 2: Cur
       const body = JSON.parse(res.body);
       expect(body.analysis).toBeDefined();
       expect(body.analysis.has_superior_alternative).toBe(true);
-      expect(body.analysis.superior_model).toBe("llama-3.3-70b-versatile");
+      expect(body.analysis.superior_model).toBe("qwen/qwen3.8-27b");
     });
 
     it("GET /v1/models returns models enriched with health and currency", async () => {
@@ -179,12 +177,12 @@ describe("Model Intelligence Dual-Engine Tests (Check 1: Liveness + Check 2: Cur
       });
       expect(res.statusCode).toBe(200);
       const body = JSON.parse(res.body);
-      const groq70b = body.data.find((m: any) => m.id === "llama-3.3-70b");
-      expect(groq70b).toBeDefined();
-      expect(groq70b.health).toBeDefined();
-      expect(groq70b.health.status).toBeDefined();
-      expect(groq70b.currency).toBeDefined();
-      expect(groq70b.currency.is_latest_generation).toBe(true);
+      const groqQwen = body.data.find((m: any) => m.id === "qwen/qwen3.8-27b");
+      expect(groqQwen).toBeDefined();
+      expect(groqQwen.health).toBeDefined();
+      expect(groqQwen.health.status).toBeDefined();
+      expect(groqQwen.currency).toBeDefined();
+      expect(groqQwen.currency.is_latest_generation).toBe(true);
     });
   });
 });

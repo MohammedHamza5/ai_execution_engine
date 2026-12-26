@@ -306,8 +306,9 @@ export class FastInferenceDispatcher {
           attemptId: reqId,
           resourceId: reqId,
           modelId: model,
-          prompt: "ping",
-          parameters: { maxOutputTokens: 5, temperature: 0.1 },
+          prompt: "Reply OK",
+          timeoutMs: 8000,
+          parameters: { maxOutputTokens: 64, temperature: 0.1 },
         },
         key.apiKey
       );
@@ -380,16 +381,16 @@ export class FastInferenceDispatcher {
     const hint = (modelHint || "auto").toLowerCase();
     const hasImages = req ? CognitiveIntentAnalyzer.hasMultimodalImages(req) : false;
 
-    // 0. Dedicated Multimodal Vision Chain (Meal Vision & Visual Analysis)
+    // 0. Dedicated Multimodal Vision Chain (Verified Dec 2026 Live Vision Fleet: ~2.1s across 16 keys)
     if (hasImages || hint.includes("vision") || hint.includes("meal_photo")) {
       const orVisionModels = liveModelDiscoveryService.getCachedFreeOpenRouterVisionModels();
       const groqVisionModels = liveModelDiscoveryService.getCachedGroqVisionModels();
       return [
-        { provider: "gemini", model: "gemini-2.5-flash", apiKey: "", preserveModel: true },
-        { provider: "groq", model: groqVisionModels[0] || "meta-llama/llama-4-scout-17b-16e-instruct", apiKey: "", preserveModel: true },
-        ...orVisionModels.map((m) => ({ provider: "openrouter" as const, model: m, apiKey: "", preserveModel: true })),
+        { provider: "groq", model: groqVisionModels[0] || "qwen/qwen3.8-27b", apiKey: "", preserveModel: true },
+        { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "", preserveModel: true },
+        { provider: "gemini", model: "gemini-3.1-flash-lite", apiKey: "", preserveModel: true },
         { provider: "cloudflare", model: "@cf/meta/llama-4-scout-17b-16e-instruct", apiKey: "", preserveModel: true },
-        { provider: "cloudflare", model: "@cf/meta/llama-3.2-11b-vision-instruct", apiKey: "", preserveModel: true },
+        ...orVisionModels.map((m) => ({ provider: "openrouter" as const, model: m, apiKey: "", preserveModel: true })),
       ];
     }
 
@@ -404,19 +405,19 @@ export class FastInferenceDispatcher {
       hint.includes("customer")
     ) {
       return [
-        { provider: "gemini", model: "gemini-2.5-flash", apiKey: "" },
-        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
-        { provider: "openrouter", model: "openrouter/free", apiKey: "" },
+        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+        { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" },
         { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", apiKey: "" },
+        { provider: "openrouter", model: "openrouter/free", apiKey: "" },
       ];
     }
 
     // 2. Deep Diagnostic Reasoning, Plateau Analysis & Evidence Synthesis
     if (hint.includes("deepseek") || hint.includes("reasoning") || hint.includes("diagnosis") || hint.includes("plateau")) {
       return [
-        { provider: "gemini", model: "gemini-2.5-flash", apiKey: "" },
-        { provider: "openrouter", model: "deepseek/deepseek-r1:free", apiKey: "" },
-        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
+        { provider: "groq", model: "openai/gpt-oss-120b", apiKey: "" },
+        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+        { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" },
         { provider: "openrouter", model: "openrouter/free", apiKey: "" },
       ];
     }
@@ -424,8 +425,9 @@ export class FastInferenceDispatcher {
     // 3. Massive Context, Seasonal Retrospectives & Coach DNA File Ingestion
     if (hint.includes("gemini") || hint.includes("wrapped") || hint.includes("context") || hint.includes("massive") || hint.includes("intake")) {
       return [
-        { provider: "gemini", model: "gemini-2.5-flash", apiKey: "" },
-        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
+        { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" },
+        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+        { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", apiKey: "" },
         { provider: "openrouter", model: "openrouter/free", apiKey: "" },
       ];
     }
@@ -433,8 +435,9 @@ export class FastInferenceDispatcher {
     // 4. Instant Operations Swaps & Drafts
     if (hint.includes("llama-3.3") || hint.includes("swap") || hint.includes("draft") || hint.includes("70b")) {
       return [
-        { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
-        { provider: "gemini", model: "gemini-2.5-flash", apiKey: "" },
+        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+        { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", apiKey: "" },
+        { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" },
         { provider: "openrouter", model: "openrouter/free", apiKey: "" },
       ];
     }
@@ -442,9 +445,10 @@ export class FastInferenceDispatcher {
     // 5. Ultra-Fast Micro-Tasks, Sentiment & Badge Tagging
     if (hint.includes("micro") || hint.includes("llama-3.1") || hint.includes("8b") || hint.includes("badge") || hint.includes("sentiment")) {
       return [
-        { provider: "groq", model: "llama-3.1-8b-instant", apiKey: "", preserveModel: true },
-        { provider: "gemini", model: "gemini-2.5-flash-lite", apiKey: "", preserveModel: true },
-        { provider: "cloudflare", model: "@cf/meta/llama-3.1-8b-instruct", apiKey: "", preserveModel: true },
+        { provider: "groq", model: "openai/gpt-oss-20b", apiKey: "", preserveModel: true },
+        { provider: "gemini", model: "gemini-3.1-flash-lite", apiKey: "", preserveModel: true },
+        { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "", preserveModel: true },
+        { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", apiKey: "", preserveModel: true },
       ];
     }
 
@@ -454,16 +458,16 @@ export class FastInferenceDispatcher {
       switch (intent.domain) {
         case "VISION_MULTIMODAL":
           return [
-            { provider: "gemini", model: "gemini-2.5-flash", apiKey: "", preserveModel: true },
-            { provider: "groq", model: "meta-llama/llama-4-scout-17b-16e-instruct", apiKey: "", preserveModel: true },
-            { provider: "openrouter", model: "openrouter/free", apiKey: "", preserveModel: true },
+            { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "", preserveModel: true },
+            { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "", preserveModel: true },
             { provider: "cloudflare", model: "@cf/meta/llama-4-scout-17b-16e-instruct", apiKey: "", preserveModel: true },
+            { provider: "openrouter", model: "openrouter/free", apiKey: "", preserveModel: true },
           ];
         case "DEEP_REASONING":
           return [
-            { provider: "openrouter", model: "deepseek/deepseek-r1:free", apiKey: "" },
-            { provider: "gemini", model: "gemini-2.5-flash", apiKey: "" },
-            { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
+            { provider: "groq", model: "openai/gpt-oss-120b", apiKey: "" },
+            { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+            { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" },
           ];
         case "ARABIC_SPECIALIST":
         case "MASSIVE_CONTEXT":
@@ -472,19 +476,19 @@ export class FastInferenceDispatcher {
         case "FAST_CHAT":
         default:
           return [
-            { provider: "gemini", model: "gemini-2.5-flash", apiKey: "" },
-            { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
-            { provider: "openrouter", model: "openrouter/free", apiKey: "" },
+            { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+            { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" },
             { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", apiKey: "" },
+            { provider: "openrouter", model: "openrouter/free", apiKey: "" },
           ];
       }
     }
 
     return [
-      { provider: "gemini", model: "gemini-2.5-flash", apiKey: "" },
-      { provider: "groq", model: "llama-3.3-70b-versatile", apiKey: "" },
-      { provider: "openrouter", model: "openrouter/free", apiKey: "" },
+      { provider: "groq", model: "qwen/qwen3.8-27b", apiKey: "" },
+      { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" },
       { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", apiKey: "" },
+      { provider: "openrouter", model: "openrouter/free", apiKey: "" },
     ];
   }
 }

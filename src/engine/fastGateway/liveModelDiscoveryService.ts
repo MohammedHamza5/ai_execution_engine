@@ -37,7 +37,7 @@ export class LiveModelDiscoveryService {
     if (snap && snap.visionModels.length > 0) {
       return snap.visionModels;
     }
-    return ["meta-llama/llama-4-scout-17b-16e-instruct"];
+    return ["qwen/qwen3.8-27b"];
   }
 
   public triggerBackgroundRefreshIfStale(): void {
@@ -75,12 +75,16 @@ export class LiveModelDiscoveryService {
         ? data.data.map((m: any) => String(m.id || "")).filter(Boolean)
         : [];
       const visionModels = ids.filter(
-        (id) => id.includes("llama-4-scout") || id.includes("llama-4-maverick") || id.includes("vision")
+        (id) =>
+          id.includes("qwen3.8") ||
+          id.includes("llama-4-scout") ||
+          id.includes("llama-4-maverick") ||
+          id.includes("vision")
       );
       this.cache.set("groq", {
         provider: "groq",
         models: ids,
-        visionModels: visionModels.length > 0 ? visionModels : ["meta-llama/llama-4-scout-17b-16e-instruct"],
+        visionModels: visionModels.length > 0 ? visionModels : ["qwen/qwen3.8-27b"],
         fetchedAt: Date.now(),
       });
     } finally {
