@@ -6,6 +6,7 @@ import {
   ProviderErrorCode,
 } from "./types.js";
 import { toOpenAIMultimodalContent } from "./multimodalUtils.js";
+import { isDailyQuotaErrorMessage, parseRetryAfterMs } from "./retryHeaderUtils.js";
 
 const RETIRED_GROQ_TO_QWEN = new Set([
   "",
@@ -156,9 +157,10 @@ export class GroqProviderAdapter implements ProviderAdapter {
       const latencyMs = Date.now() - startTime;
       if (!response.ok) {
         const errorBody = await response.text().catch(() => "");
-        const retryAfterHeader =
-          response.headers.get("retry-after") || response.headers.get("x-ratelimit-reset-requests");
-        const retryAfterMs = retryAfterHeader ? Math.max(1000, parseFloat(retryAfterHeader) * 1000) : undefined;
+        const retryAfterMs =
+          parseRetryAfterMs(response.headers.get("retry-after")) ??
+          parseRetryAfterMs(response.headers.get("x-ratelimit-reset-requests")) ??
+          parseRetryAfterMs(response.headers.get("x-ratelimit-reset-tokens"));
         throw { status: response.status, statusText: response.statusText, body: errorBody, retryAfterMs };
       }
 
@@ -217,7 +219,11 @@ export class GroqProviderAdapter implements ProviderAdapter {
 
       if (!response.ok || !response.body) {
         const errorBody = await response.text().catch(() => "");
-        throw { status: response.status, statusText: response.statusText, body: errorBody };
+        const retryAfterMs =
+          parseRetryAfterMs(response.headers.get("retry-after")) ??
+          parseRetryAfterMs(response.headers.get("x-ratelimit-reset-requests")) ??
+          parseRetryAfterMs(response.headers.get("x-ratelimit-reset-tokens"));
+        throw { status: response.status, statusText: response.statusText, body: errorBody, retryAfterMs };
       }
 
       const reader = response.body.getReader();
@@ -287,14 +293,14 @@ export class GroqProviderAdapter implements ProviderAdapter {
     if (status === 401 || status === 403 || /invalid_api_key|unauthorized/i.test(body)) {
       return { code: ProviderErrorCode.AUTHENTICATION, message: "Groq credential invalid or unauthorized", retryable: false, migrationRecommended: false, providerCode: "INVALID_API_KEY" };
     }
-    if (status === 429 || /rate_limit_exceeded|tokens_per_minute|requests_per_minute/i.test(body)) {
-      const isQuota = /quota_exceeded|insufficient_quota/i.test(body);
+    if (status === 429 || /rate_limit_exceeded|tokens_per_minute|requests_per_minute|\btpm\b|\brpm\b|\btpd\b|\brpd\b/i.test(body)) {
+      const isQuota = isDailyQuotaErrorMessage(body);
       return {
         code: isQuota ? ProviderErrorCode.QUOTA_EXHAUSTED : ProviderErrorCode.RATE_LIMIT,
-        message: isQuota ? "Groq quota exhausted" : "Groq rate limit exceeded",
+        message: isQuota ? "Groq daily quota exhausted" : "Groq rate limit exceeded",
         retryable: !isQuota,
         migrationRecommended: true,
-        retryAfterMs: retryAfterMs || 5000,
+        retryAfterMs: retryAfterMs || (isQuota ? 2 * 60 * 60 * 1000 : 15_000),
         providerCode: isQuota ? "QUOTA_EXHAUSTED" : "RATE_LIMIT_EXCEEDED",
       };
     }

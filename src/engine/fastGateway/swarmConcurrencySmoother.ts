@@ -19,6 +19,7 @@ export class SwarmConcurrencySmoother {
     openrouter: 25,
     gemini: 20,
     cloudflare: 10,
+    apinex: 10,
     default: 15,
   };
 
@@ -31,15 +32,16 @@ export class SwarmConcurrencySmoother {
 
   public async schedule<T>(
     provider: string,
-    task: (keyInfo: { apiKey: string; accountId?: string }) => Promise<T>,
-    timeoutMs = 15_000
+    task: (keyInfo: { apiKey: string; slot?: number; accountId?: string }) => Promise<T>,
+    timeoutMs = 15_000,
+    keySelector?: () => { apiKey: string; slot?: number; accountId?: string } | null
   ): Promise<T> {
     const prov = provider.toLowerCase();
     const currentInflight = this.inflightByProvider.get(prov) || 0;
     const maxAllowed = this.maxConcurrencyPerProvider[prov] || this.maxConcurrencyPerProvider.default;
 
     if (currentInflight < maxAllowed) {
-      return this.executeDirect(prov, task);
+      return this.executeDirect(prov, task, keySelector);
     }
 
     // Queue burst request
@@ -51,6 +53,7 @@ export class SwarmConcurrencySmoother {
       }, timeoutMs);
 
       const item: QueuedRequest<T> = { resolve, reject, task, timeoutTimer: timer };
+      (item as any).keySelector = keySelector;
       queue.push(item);
       this.queuesByProvider.set(prov, queue);
     });
@@ -58,9 +61,10 @@ export class SwarmConcurrencySmoother {
 
   private async executeDirect<T>(
     provider: string,
-    task: (keyInfo: { apiKey: string; accountId?: string }) => Promise<T>
+    task: (keyInfo: { apiKey: string; slot?: number; accountId?: string }) => Promise<T>,
+    keySelector?: () => { apiKey: string; slot?: number; accountId?: string } | null
   ): Promise<T> {
-    const keyInfo = keyPoolManager.getNextKey(provider);
+    const keyInfo = keySelector ? keySelector() : keyPoolManager.getNextKey(provider);
     if (!keyInfo) {
       throw new Error(`No available API keys in pool for provider '${provider}'.`);
     }
@@ -87,7 +91,7 @@ export class SwarmConcurrencySmoother {
     if (currentInflight < maxAllowed) {
       const nextItem = queue.shift()!;
       clearTimeout(nextItem.timeoutTimer);
-      this.executeDirect(provider, nextItem.task)
+      this.executeDirect(provider, nextItem.task, (nextItem as any).keySelector)
         .then(nextItem.resolve)
         .catch(nextItem.reject);
     }

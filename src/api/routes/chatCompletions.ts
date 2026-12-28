@@ -3,7 +3,8 @@ import { z } from "zod";
 import { FastInferenceDispatcher } from "../../engine/fastGateway/fastDispatcher.js";
 import { keyPoolManager } from "../../engine/fastGateway/keyPoolManager.js";
 import { swarmSmoother } from "../../engine/fastGateway/swarmConcurrencySmoother.js";
-import { ChatCompletionRequest } from "../../engine/fastGateway/types.js";
+import { AllProvidersExhaustedError, ChatCompletionRequest } from "../../engine/fastGateway/types.js";
+import { shouldSkipVectorMemory } from "../../engine/fastGateway/routingMatrix.js";
 import { vectorMemory } from "../../memory/vectorMemory.js";
 import { embeddingsDispatcher } from "../../engine/fastGateway/embeddingsDispatcher.js";
 import {
@@ -46,6 +47,7 @@ const chatSchema = z.object({
   max_tokens: z.number().int().positive().optional(),
   thinking_budget: z.number().int().min(0).max(8192).optional(),
   stream: z.boolean().optional(),
+  skip_memory: z.boolean().optional(),
   response_format: z.object({ type: z.enum(["text", "json_object"]) }).optional(),
 });
 
@@ -112,8 +114,12 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
       }
     }
 
-    // Multi-Tenant Business / Coach DNA Memory Injection
-    if (resolvedNs && (resolvedNs.isTenantScoped || resolvedNs.namespace !== "default")) {
+    // Multi-Tenant Business / Coach DNA Memory Injection (skipped automatically for vision, micro, and skip_memory requests)
+    if (
+      resolvedNs &&
+      (resolvedNs.isTenantScoped || resolvedNs.namespace !== "default") &&
+      !shouldSkipVectorMemory(payload)
+    ) {
       try {
         const lastUserRaw = [...payload.messages].reverse().find((m) => m.role === "user")?.content;
         const lastUserMsg = lastUserRaw ? extractTextFromContent(lastUserRaw) : "";
@@ -174,7 +180,15 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
         reply.raw.end();
         return reply;
       } catch (err: any) {
-        reply.raw.write(`data: {"error":{"message":${JSON.stringify(err.message || "Inference failed")}}}\n\n`);
+        const isExhausted = err instanceof AllProvidersExhaustedError;
+        const errPayload = isExhausted
+          ? {
+              message: err.message,
+              code: err.code,
+              retry_after_seconds: err.earliestRetryAfterSec,
+            }
+          : { message: err?.message || "Inference failed" };
+        reply.raw.write(`data: ${JSON.stringify({ error: errPayload })}\n\n`);
         reply.raw.end();
         return reply;
       }
@@ -184,6 +198,17 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
       const response = await FastInferenceDispatcher.dispatch(payload);
       return reply.status(200).send(response);
     } catch (err: any) {
+      if (err instanceof AllProvidersExhaustedError) {
+        reply.header("Retry-After", String(err.earliestRetryAfterSec));
+        return reply.status(429).send({
+          error: {
+            message: err.message,
+            type: "fleet_exhausted",
+            code: err.code,
+            retry_after_seconds: err.earliestRetryAfterSec,
+          },
+        });
+      }
       return reply.status(502).send({
         error: {
           message: err.message || "Failed to process chat completion across all provider tiers",
@@ -302,10 +327,13 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
   });
 
   fastify.get("/v1/fleet/stats", async (_request: FastifyRequest, reply: FastifyReply) => {
+    const detailed = keyPoolManager.getDetailedStats();
+    const totalActive = Object.values(detailed.providers).reduce((sum, p) => sum + p.activeKeys, 0);
     return reply.send({
-      gateway: "Fast Multi-Tier Multimodal Gateway v2.0",
-      status: "operational",
+      gateway: "Fast Multi-Tier Multimodal Gateway v3.0",
+      status: totalActive > 0 ? "operational" : "degraded_cooldown",
       keyPools: keyPoolManager.getStats(),
+      keyDiagnostics: detailed,
       swarm: swarmSmoother.getStats(),
     });
   });

@@ -1,4 +1,5 @@
 import { NormalizedProviderError, ProviderErrorCode } from "./types.js";
+import { isDailyQuotaErrorMessage } from "./retryHeaderUtils.js";
 
 /**
  * Normalizes upstream Google Gemini errors and synthesizes canonical errors for simulation.
@@ -101,13 +102,18 @@ export class GeminiErrorNormalizer {
     }
 
     if (status === 429) {
+      const bodyText = String(error?.body || error?.message || "");
+      const isDaily = isDailyQuotaErrorMessage(bodyText);
+      const retryAfterMs = Number(error?.retryAfterMs || 0);
       return {
-        code: ProviderErrorCode.RATE_LIMIT,
-        message: "Provider concurrency or rate limit threshold exceeded (HTTP 429)",
-        retryable: true,
+        code: isDaily ? ProviderErrorCode.QUOTA_EXHAUSTED : ProviderErrorCode.RATE_LIMIT,
+        message: isDaily
+          ? "Gemini daily quota exhausted (HTTP 429)"
+          : "Provider concurrency or rate limit threshold exceeded (HTTP 429)",
+        retryable: !isDaily,
         migrationRecommended: true,
-        retryAfterMs: 5000,
-        providerCode: "RESOURCE_EXHAUSTED",
+        retryAfterMs: retryAfterMs > 0 ? retryAfterMs : isDaily ? 2 * 60 * 60 * 1000 : 15_000,
+        providerCode: isDaily ? "QUOTA_EXHAUSTED" : "RESOURCE_EXHAUSTED",
       };
     }
 

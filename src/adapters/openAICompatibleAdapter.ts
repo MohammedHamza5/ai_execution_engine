@@ -5,6 +5,7 @@ import {
   NormalizedProviderError,
   ProviderErrorCode,
 } from "./types.js";
+import { isDailyQuotaErrorMessage, parseRetryAfterMs } from "./retryHeaderUtils.js";
 
 export interface OpenAICompatibleConfig {
   readonly providerId: string;
@@ -76,7 +77,16 @@ export class OpenAICompatibleProviderAdapter implements ProviderAdapter {
     const endpoint = `${this.config.baseUrl.replace(/\/+$/, "")}${this.config.chatEndpoint || "/chat/completions"}`;
 
     try {
-      const response = await fetch(endpoint, {
+      const basePayload = {
+        model,
+        messages: [
+          ...(request.systemInstruction ? [{ role: "system", content: request.systemInstruction }] : []),
+          { role: "user", content: request.prompt },
+        ],
+        temperature: request.parameters?.temperature ?? 0.2,
+        max_tokens: request.parameters?.maxOutputTokens ?? 2048,
+      };
+      let response = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -84,23 +94,31 @@ export class OpenAICompatibleProviderAdapter implements ProviderAdapter {
           ...(this.config.customHeaders || {}),
         },
         body: JSON.stringify({
-          model,
-          messages: [
-            ...(request.systemInstruction ? [{ role: "system", content: request.systemInstruction }] : []),
-            { role: "user", content: request.prompt },
-          ],
-          temperature: request.parameters?.temperature ?? 0.2,
-          max_tokens: request.parameters?.maxOutputTokens ?? 2048,
+          ...basePayload,
           ...(request.parameters?.responseFormat === "json" ? { response_format: { type: "json_object" } } : {}),
         }),
         signal: controller.signal,
       });
 
+      if (response.status === 400 && request.parameters?.responseFormat === "json") {
+        response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${secretApiKey}`,
+            ...(this.config.customHeaders || {}),
+          },
+          body: JSON.stringify(basePayload),
+          signal: controller.signal,
+        });
+      }
+
       const latencyMs = Date.now() - startTime;
       if (!response.ok) {
         const errorBody = await response.text().catch(() => "");
-        const retryHeader = response.headers.get("retry-after") || response.headers.get("x-ratelimit-reset-requests");
-        const retryAfterMs = retryHeader ? Math.max(1000, parseFloat(retryHeader) * 1000) : undefined;
+        const retryAfterMs =
+          parseRetryAfterMs(response.headers.get("retry-after")) ??
+          parseRetryAfterMs(response.headers.get("x-ratelimit-reset-requests"));
         throw { status: response.status, statusText: response.statusText, body: errorBody, retryAfterMs };
       }
 
@@ -140,13 +158,13 @@ export class OpenAICompatibleProviderAdapter implements ProviderAdapter {
       return { code: ProviderErrorCode.AUTHENTICATION, message: `${this.config.providerId} credential invalid or unauthorized`, retryable: false, migrationRecommended: false, providerCode: "INVALID_API_KEY" };
     }
     if (status === 429 || /rate_limit_exceeded|tokens_per_minute|requests_per_minute/i.test(body)) {
-      const isQuota = /quota_exceeded|insufficient_quota/i.test(body);
+      const isQuota = isDailyQuotaErrorMessage(body);
       return {
         code: isQuota ? ProviderErrorCode.QUOTA_EXHAUSTED : ProviderErrorCode.RATE_LIMIT,
-        message: isQuota ? `${this.config.providerId} quota exhausted` : `${this.config.providerId} rate limit exceeded`,
+        message: isQuota ? `${this.config.providerId} daily quota exhausted` : `${this.config.providerId} rate limit exceeded`,
         retryable: !isQuota,
         migrationRecommended: true,
-        retryAfterMs: retryAfterMs || 5000,
+        retryAfterMs: retryAfterMs || (isQuota ? 2 * 60 * 60 * 1000 : 15_000),
         providerCode: isQuota ? "QUOTA_EXHAUSTED" : "RATE_LIMIT_EXCEEDED",
       };
     }

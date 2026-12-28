@@ -7,6 +7,7 @@ import {
   NormalizedImagePart,
 } from "./types.js";
 import { GeminiErrorNormalizer } from "./geminiErrorNormalizer.js";
+import { parseRetryAfterMs } from "./retryHeaderUtils.js";
 
 const RETIRED_GEMINI_SLUGS = new Set([
   "",
@@ -218,12 +219,15 @@ export class GeminiProviderAdapter implements ProviderAdapter {
         const attemptTimer = setTimeout(() => attemptCtrl.abort(), perModelTimeout);
 
         try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(secretApiKey)}`;
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
           let body = this.buildRequestBody(request, model, parts, true);
 
           let response = await fetch(url, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": secretApiKey,
+            },
             body: JSON.stringify(body),
             signal: attemptCtrl.signal,
           });
@@ -233,7 +237,10 @@ export class GeminiProviderAdapter implements ProviderAdapter {
             body = this.buildRequestBody(request, model, parts, false);
             response = await fetch(url, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": secretApiKey,
+              },
               body: JSON.stringify(body),
               signal: attemptCtrl.signal,
             });
@@ -243,7 +250,8 @@ export class GeminiProviderAdapter implements ProviderAdapter {
 
           if (!response.ok) {
             const errorBody = await response.text().catch(() => "");
-            lastErr = { status: response.status, statusText: response.statusText, body: errorBody };
+            const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+            lastErr = { status: response.status, statusText: response.statusText, body: errorBody, retryAfterMs };
             // Automatically cascade to fast-lite siblings on 404 (retired) or 503/429 (demand spike)
             if (!isLast && (response.status === 404 || response.status === 503 || response.status === 429)) {
               continue;
@@ -325,10 +333,13 @@ export class GeminiProviderAdapter implements ProviderAdapter {
       for (let i = 0; i < modelsToTry.length; i++) {
         const model = modelsToTry[i];
         const body = this.buildRequestBody(request, model, parts, false);
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(secretApiKey)}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
         const r = await fetch(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": secretApiKey,
+          },
           body: JSON.stringify(body),
           signal: controller.signal,
         });
@@ -337,7 +348,8 @@ export class GeminiProviderAdapter implements ProviderAdapter {
           break;
         }
         const errorBody = await r.text().catch(() => "");
-        lastErr = { status: r.status, statusText: r.statusText, body: errorBody };
+        const retryAfterMs = parseRetryAfterMs(r.headers.get("retry-after"));
+        lastErr = { status: r.status, statusText: r.statusText, body: errorBody, retryAfterMs };
         if (r.status !== 404 && r.status !== 503 && r.status !== 429) {
           break;
         }

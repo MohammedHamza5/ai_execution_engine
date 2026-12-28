@@ -6,6 +6,7 @@ import {
   ProviderErrorCode,
 } from "./types.js";
 import { toOpenAIMultimodalContent } from "./multimodalUtils.js";
+import { isDailyQuotaErrorMessage, parseRetryAfterMs } from "./retryHeaderUtils.js";
 
 export class OpenRouterProviderAdapter implements ProviderAdapter {
   public readonly providerId = "openrouter";
@@ -148,8 +149,7 @@ export class OpenRouterProviderAdapter implements ProviderAdapter {
       const latencyMs = Date.now() - startTime;
       if (!response.ok) {
         const errorBody = await response.text().catch(() => "");
-        const retryAfterHeader = response.headers.get("retry-after");
-        const retryAfterMs = retryAfterHeader ? Math.max(1000, parseFloat(retryAfterHeader) * 1000) : undefined;
+        const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
         throw { status: response.status, statusText: response.statusText, body: errorBody, retryAfterMs };
       }
 
@@ -207,7 +207,8 @@ export class OpenRouterProviderAdapter implements ProviderAdapter {
 
       if (!response.ok || !response.body) {
         const errorBody = await response.text().catch(() => "");
-        throw { status: response.status, statusText: response.statusText, body: errorBody };
+        const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+        throw { status: response.status, statusText: response.statusText, body: errorBody, retryAfterMs };
       }
 
       const reader = response.body.getReader();
@@ -276,14 +277,14 @@ export class OpenRouterProviderAdapter implements ProviderAdapter {
     if (status === 401 || status === 403 || /unauthorized|invalid_api_key/i.test(body)) {
       return { code: ProviderErrorCode.AUTHENTICATION, message: "OpenRouter credential invalid or unauthorized", retryable: false, migrationRecommended: false, providerCode: "UNAUTHORIZED" };
     }
-    if (status === 429 || /rate limit|quota exceeded|free tier limit|temporarily rate/i.test(body)) {
-      const isQuota = /quota/i.test(body);
+    if (status === 429 || /rate limit|quota exceeded|free tier limit|free-models-per-day|temporarily rate/i.test(body)) {
+      const isQuota = isDailyQuotaErrorMessage(body);
       return {
         code: isQuota ? ProviderErrorCode.QUOTA_EXHAUSTED : ProviderErrorCode.RATE_LIMIT,
-        message: isQuota ? "OpenRouter quota exhausted" : "OpenRouter rate limit reached",
+        message: isQuota ? "OpenRouter daily quota exhausted" : "OpenRouter rate limit reached",
         retryable: !isQuota,
         migrationRecommended: true,
-        retryAfterMs: retryAfterMs || 5000,
+        retryAfterMs: retryAfterMs || (isQuota ? 2 * 60 * 60 * 1000 : 15_000),
         providerCode: isQuota ? "QUOTA_EXHAUSTED" : "RATE_LIMIT",
       };
     }

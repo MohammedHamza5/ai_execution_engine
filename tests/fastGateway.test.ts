@@ -29,7 +29,7 @@ describe("Fast Multi-Tier Gateway & OpenAI Compatibility Tests", () => {
     expect(body.object).toBe("list");
     expect(Array.isArray(body.data)).toBe(true);
     expect(body.data.some((m: any) => m.id === "auto")).toBe(true);
-    expect(body.data.some((m: any) => m.id === "llama-3.3-70b")).toBe(true);
+    expect(body.data.some((m: any) => m.id === "vision_meal")).toBe(true);
   });
 
   it("GET /v1/fleet/stats returns operational key pool metrics", async () => {
@@ -151,11 +151,12 @@ describe("Fast Multi-Tier Gateway & OpenAI Compatibility Tests", () => {
   });
 
   it("FastInferenceDispatcher builds domain champion candidate chain dynamically", () => {
-    // Arabic request chain starts with Arabic specialist (allam-2-7b)
+    // Arabic request chain starts with Qwen 3.8 27B then ALLaM 2 7B (independent quota)
     const arabicChain = FastInferenceDispatcher.buildCandidateChain("auto", {
       messages: [{ role: "user", content: "أريد ملخصاً سريعاً باللغة العربية" }],
     });
-    expect(arabicChain[0].model).toBe("allam-2-7b");
+    expect(arabicChain[0].model).toBe("qwen/qwen3.8-27b");
+    expect(arabicChain[1].model).toBe("allam-2-7b");
 
     // Visual canvas chain starts with fast JSON generator (qwen3.8-27b)
     const canvasChain = FastInferenceDispatcher.buildCandidateChain("auto", {
@@ -163,11 +164,11 @@ describe("Fast Multi-Tier Gateway & OpenAI Compatibility Tests", () => {
     });
     expect(canvasChain[0].model).toBe("qwen/qwen3.8-27b");
 
-    // Deep reasoning chain starts with DeepSeek R1
+    // Deep reasoning chain starts with GPT-OSS 120B
     const reasoningChain = FastInferenceDispatcher.buildCandidateChain("auto", {
       messages: [{ role: "user", content: "analyze market intelligence data and calculate financial ROI" }],
     });
-    expect(reasoningChain[0].model).toBe("deepseek/deepseek-r1:free");
+    expect(reasoningChain[0].model).toBe("openai/gpt-oss-120b");
   });
 
   it("KeyPoolManager rotates keys and handles cooldowns cleanly", () => {

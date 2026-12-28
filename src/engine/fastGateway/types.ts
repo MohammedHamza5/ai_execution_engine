@@ -27,6 +27,20 @@ export interface ChatCompletionRequest {
   max_tokens?: number;
   thinking_budget?: number;
   response_format?: ResponseFormat;
+  skip_memory?: boolean;
+}
+
+export class AllProvidersExhaustedError extends Error {
+  public readonly code = "ALL_PROVIDERS_EXHAUSTED";
+  public readonly earliestRetryAfterSec: number;
+  public readonly attemptedCandidates: number;
+
+  constructor(message: string, earliestRetryAfterSec = 60, attemptedCandidates = 0) {
+    super(message);
+    this.name = "AllProvidersExhaustedError";
+    this.earliestRetryAfterSec = Math.max(5, Math.round(earliestRetryAfterSec));
+    this.attemptedCandidates = attemptedCandidates;
+  }
 }
 
 export interface ChatCompletionChoice {
