@@ -174,6 +174,7 @@ export async function chatCompletionsRoutes(fastify: FastifyInstance): Promise<v
           model: fullRes.model,
           choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
           usage: fullRes.usage,
+          ...(fullRes.billing ? { billing: fullRes.billing } : {}),
         };
         reply.raw.write(`data: ${JSON.stringify(finishChunk)}\n\n`);
         reply.raw.write("data: [DONE]\n\n");

@@ -26,19 +26,22 @@ export interface ReadinessResponse {
 }
 
 export const healthRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
-  // 0. Root Handler: Friendly dashboard redirect or operational metadata
+  // 0. Root Handler: Optional dashboard redirect or operational metadata
   app.get("/", async (req, reply) => {
-    if (req.headers.accept?.includes("text/html")) {
-      return reply.redirect("http://localhost:5173/");
+    const dashboardUrl = process.env.DASHBOARD_URL?.trim();
+    if (dashboardUrl && req.headers.accept?.includes("text/html")) {
+      return reply.redirect(dashboardUrl);
     }
     return reply.status(200).send({
       service: "AI-Execution-Engine",
       status: "operational",
-      dashboardUrl: "http://localhost:5173",
+      ...(dashboardUrl ? { dashboardUrl } : {}),
       endpoints: {
         health: "/health",
         readiness: "/readiness",
-        fleet: "/v1/fleet",
+        fleet: "/v1/fleet/stats",
+        models: "/v1/models",
+        modelsHealth: "/v1/models/health",
         tasks: "/v1/tasks",
         telemetry: "/v1/telemetry",
       },

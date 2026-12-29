@@ -362,6 +362,13 @@ export class FastInferenceDispatcher {
           const latencyMs = Date.now() - startTime;
           modelIntelligenceService.recordSuccess(candidate.provider, candidate.model, latencyMs);
 
+          const actualCostUsd = this.estimateCostUsd(
+            candidate.provider,
+            candidate.model,
+            result.usage.inputTokens,
+            result.usage.outputTokens
+          );
+
           return {
             id: `chatcmpl-${generateUUIDv7()}`,
             object: "chat.completion",
@@ -378,6 +385,14 @@ export class FastInferenceDispatcher {
               prompt_tokens: result.usage.inputTokens,
               completion_tokens: result.usage.outputTokens,
               total_tokens: result.usage.totalTokens,
+            },
+            billing: {
+              provider: candidate.provider,
+              model_used: candidate.model,
+              prompt_tokens: result.usage.inputTokens,
+              completion_tokens: result.usage.outputTokens,
+              total_tokens: result.usage.totalTokens,
+              actual_cost_usd: actualCostUsd,
             },
           };
         } catch (err: any) {

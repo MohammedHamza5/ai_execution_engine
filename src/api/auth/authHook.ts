@@ -9,7 +9,12 @@ declare module "fastify" {
   }
 }
 
-const PUBLIC_PREFIXES = ["/health", "/readiness", "/dashboard", "/favicon.ico", "/v1/models", "/v1/fleet/stats"];
+const PUBLIC_PREFIXES = ["/health", "/readiness", "/dashboard", "/favicon.ico", "/v1/models"];
+const DEV_ONLY_PUBLIC_PREFIXES = ["/v1/fleet/stats"];
+
+function isAuthRequired(): boolean {
+  return process.env.REQUIRE_API_KEY === "true" || process.env.NODE_ENV === "production";
+}
 
 function safeKeyEquals(provided: string, expected: string): boolean {
   const providedBuf = Buffer.from(provided, "utf8");
@@ -23,8 +28,12 @@ function safeKeyEquals(provided: string, expected: string): boolean {
 export async function authPreHandler(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   const url = request.url.split("?")[0];
 
-  // Bypass public observability and health routes
-  if (PUBLIC_PREFIXES.some((p) => url.startsWith(p)) || url === "/") {
+  // Bypass public observability and health routes (keep /v1/fleet/stats auth-protected in production)
+  if (
+    PUBLIC_PREFIXES.some((p) => url.startsWith(p)) ||
+    url === "/" ||
+    (!isAuthRequired() && DEV_ONLY_PUBLIC_PREFIXES.some((p) => url.startsWith(p)))
+  ) {
     return;
   }
 
