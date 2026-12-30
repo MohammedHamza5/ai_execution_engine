@@ -116,16 +116,21 @@ export class GeminiProviderAdapter implements ProviderAdapter {
         : {}),
     };
 
-    // Only attach thinkingConfig on non-lite models that support configurable thinkingBudget
-    if (
-      includeThinkingConfig &&
-      request.parameters?.thinkingBudget !== undefined &&
-      !model.includes("lite") &&
-      !model.includes("gemma")
-    ) {
-      generationConfig.thinkingConfig = {
-        thinkingBudget: request.parameters.thinkingBudget,
-      };
+    // Use thinkingLevel for Gemini 4 / Helium (thinkingBudget triggers HTTP 400 on Gemini 4)
+    if (includeThinkingConfig) {
+      if (model === "gemini-helium" || model.startsWith("gemini-4")) {
+        generationConfig.thinkingConfig = {
+          thinkingLevel: "low",
+        };
+      } else if (
+        request.parameters?.thinkingBudget !== undefined &&
+        !model.includes("lite") &&
+        !model.includes("gemma")
+      ) {
+        generationConfig.thinkingConfig = {
+          thinkingBudget: request.parameters.thinkingBudget,
+        };
+      }
     }
 
     const body: Record<string, unknown> = {

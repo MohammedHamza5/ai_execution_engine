@@ -138,8 +138,9 @@ describe("AI-Execution-Engine v2.1 — Live 2026 Multimodal Fleet, System Prompt
     expect(intent.domain).toBe("VISION_MULTIMODAL");
 
     const chain = FastInferenceDispatcher.buildCandidateChain("auto", req);
-    expect(chain[0]).toMatchObject({ provider: "groq", model: "qwen/qwen3.8-27b" });
-    expect(chain[1]).toMatchObject({ provider: "gemini", model: "gemini-3.5-flash-lite" });
+    expect(chain[0]).toMatchObject({ provider: "gemini", model: "gemini-helium" });
+    expect(chain[1]).toMatchObject({ provider: "groq", model: "qwen/qwen3.8-27b" });
+    expect(chain[2]).toMatchObject({ provider: "gemini", model: "gemini-3.5-flash-lite" });
     expect(chain.some((c) => c.provider === "cloudflare" && c.model.includes("llama-4-scout"))).toBe(true);
     expect(chain.some((c) => c.provider === "openrouter" && c.model === "openrouter/free")).toBe(true);
   });

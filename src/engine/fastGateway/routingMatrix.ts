@@ -77,6 +77,7 @@ function buildVisionChain(): ProviderCandidate[] {
   const discoveredOr = liveModelDiscoveryService.getCachedFreeOpenRouterVisionModels();
   const discoveredGroq = liveModelDiscoveryService.getCachedGroqVisionModels();
   return [
+    { provider: "gemini", model: "gemini-helium", apiKey: "", preserveModel: true },
     { provider: "groq", model: discoveredGroq[0] || "qwen/qwen3.8-27b", apiKey: "", preserveModel: true },
     { provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "", preserveModel: true },
     { provider: "gemini", model: "gemini-3.1-flash-lite", apiKey: "", preserveModel: true },
