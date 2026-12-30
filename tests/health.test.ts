@@ -45,22 +45,49 @@ describe("Production Health & Readiness Probes", () => {
   });
 
   it("GET / should return operational status or redirect for browsers", async () => {
-    const jsonRes = await app.inject({
-      method: "GET",
-      url: "/",
-    });
-    expect(jsonRes.statusCode).toBe(200);
-    const body = JSON.parse(jsonRes.body);
-    expect(body.service).toBe("AI-Execution-Engine");
-    expect(body.dashboardUrl).toBe("http://localhost:5173");
+    const prevDashboardUrl = process.env.DASHBOARD_URL;
+    try {
+      delete process.env.DASHBOARD_URL;
+      const jsonRes = await app.inject({
+        method: "GET",
+        url: "/",
+      });
+      expect(jsonRes.statusCode).toBe(200);
+      const body = JSON.parse(jsonRes.body);
+      expect(body.service).toBe("AI-Execution-Engine");
+      expect(body.dashboardUrl).toBeUndefined();
+      expect(body.endpoints.fleet).toBe("/v1/fleet/stats");
+      expect(body.endpoints.modelsHealth).toBe("/v1/models/health");
 
-    const htmlRes = await app.inject({
-      method: "GET",
-      url: "/",
-      headers: { accept: "text/html,application/xhtml+xml" },
-    });
-    expect(htmlRes.statusCode).toBe(302);
-    expect(htmlRes.headers.location).toBe("http://localhost:5173/");
+      const htmlNoDash = await app.inject({
+        method: "GET",
+        url: "/",
+        headers: { accept: "text/html,application/xhtml+xml" },
+      });
+      expect(htmlNoDash.statusCode).toBe(200);
+
+      process.env.DASHBOARD_URL = "https://dashboard.example.com";
+      const jsonWithDash = await app.inject({
+        method: "GET",
+        url: "/",
+      });
+      expect(jsonWithDash.statusCode).toBe(200);
+      expect(JSON.parse(jsonWithDash.body).dashboardUrl).toBe("https://dashboard.example.com");
+
+      const htmlRes = await app.inject({
+        method: "GET",
+        url: "/",
+        headers: { accept: "text/html,application/xhtml+xml" },
+      });
+      expect(htmlRes.statusCode).toBe(302);
+      expect(htmlRes.headers.location).toBe("https://dashboard.example.com");
+    } finally {
+      if (prevDashboardUrl === undefined) {
+        delete process.env.DASHBOARD_URL;
+      } else {
+        process.env.DASHBOARD_URL = prevDashboardUrl;
+      }
+    }
   });
 });
 
